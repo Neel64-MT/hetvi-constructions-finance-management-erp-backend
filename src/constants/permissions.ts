@@ -1,0 +1,19 @@
+export const ROLE_CODES = {
+  ADMIN: 'admin',
+  USER: 'user',
+} as const
+
+export type RoleCode = (typeof ROLE_CODES)[keyof typeof ROLE_CODES]
+
+/** Higher index = higher precedence for display role */
+export const ROLE_PRECEDENCE: RoleCode[] = [ROLE_CODES.USER, ROLE_CODES.ADMIN]
+
+export const PERMISSIONS = {
+  AUTH_MANAGE: 'auth:manage',
+  SETTINGS_READ: 'settings:read',
+  SETTINGS_WRITE: 'settings:write',
+  MASTERS_READ: 'masters:read',
+  MASTERS_WRITE: 'masters:write',
+} as const
+
+export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]

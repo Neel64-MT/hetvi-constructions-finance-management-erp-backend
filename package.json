@@ -1,0 +1,55 @@
+{
+  "name": "finerp-backend",
+  "version": "1.0.0",
+  "description": "FinERP ERP Finance System — REST API backend",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "lint": "eslint src prisma",
+    "format": "prettier --write \"src/**/*.ts\" \"prisma/**/*.ts\"",
+    "prisma:generate": "tsx prisma/run-prisma.ts generate",
+    "prisma:migrate": "tsx prisma/run-prisma.ts migrate dev",
+    "prisma:migrate:deploy": "tsx prisma/run-prisma.ts migrate deploy",
+    "prisma:seed": "tsx src/database/run-seed-cli.ts",
+    "prisma:studio": "tsx prisma/run-prisma.ts studio"
+  },
+  "keywords": [],
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.0",
+    "argon2": "^0.43.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.1",
+    "helmet": "^8.1.0",
+    "hpp": "^0.2.3",
+    "jsonwebtoken": "^9.0.2",
+    "pino": "^9.9.0",
+    "pino-http": "^10.5.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.32.0",
+    "@types/cookie-parser": "^1.4.9",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.3",
+    "@types/hpp": "^0.2.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^24.1.0",
+    "eslint": "^9.32.0",
+    "eslint-config-prettier": "^10.1.8",
+    "pino-pretty": "^13.1.1",
+    "prettier": "^3.6.2",
+    "prisma": "^6.19.0",
+    "tsx": "^4.20.3",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.38.0"
+  }
+}

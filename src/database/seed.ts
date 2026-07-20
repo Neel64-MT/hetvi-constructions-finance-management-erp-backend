@@ -1,0 +1,144 @@
+import { PrismaClient } from '@prisma/client'
+import argon2 from 'argon2'
+import { PERMISSIONS, ROLE_CODES } from '../constants/permissions.js'
+
+const permissionSelect = { id: true, code: true } as const
+
+type SeedPermission = {
+  id: string
+  code: string
+}
+
+export async function runSeed(client: PrismaClient): Promise<void> {
+  const permissions = [
+    {
+      code: PERMISSIONS.AUTH_MANAGE,
+      name: 'Manage authentication',
+      module: 'auth',
+      description: 'Administrative auth operations',
+    },
+    {
+      code: PERMISSIONS.SETTINGS_READ,
+      name: 'Read settings',
+      module: 'settings',
+      description: 'View application settings',
+    },
+    {
+      code: PERMISSIONS.SETTINGS_WRITE,
+      name: 'Write settings',
+      module: 'settings',
+      description: 'Modify application settings',
+    },
+    {
+      code: PERMISSIONS.MASTERS_READ,
+      name: 'Read masters',
+      module: 'masters',
+      description: 'View master data (banks, categories, etc.)',
+    },
+    {
+      code: PERMISSIONS.MASTERS_WRITE,
+      name: 'Write masters',
+      module: 'masters',
+      description: 'Create and update master data',
+    },
+  ]
+
+  for (const p of permissions) {
+    await client.permission.upsert({
+      where: { code: p.code },
+      create: p,
+      update: { name: p.name, module: p.module, description: p.description },
+    })
+  }
+
+  const adminRole = await client.role.upsert({
+    where: { code: ROLE_CODES.ADMIN },
+    create: {
+      code: ROLE_CODES.ADMIN,
+      name: 'Administrator',
+      description: 'Full system access (foundation)',
+      isSystem: true,
+    },
+    update: { name: 'Administrator', isSystem: true },
+  })
+
+  const userRole = await client.role.upsert({
+    where: { code: ROLE_CODES.USER },
+    create: {
+      code: ROLE_CODES.USER,
+      name: 'User',
+      description: 'Standard application user',
+      isSystem: true,
+    },
+    update: { name: 'User', isSystem: true },
+  })
+
+  const allPermissions: SeedPermission[] = await client.permission.findMany({
+    select: permissionSelect,
+  })
+  for (const permission of allPermissions) {
+    await client.rolePermission.upsert({
+      where: {
+        roleId_permissionId: { roleId: adminRole.id, permissionId: permission.id },
+      },
+      create: { roleId: adminRole.id, permissionId: permission.id },
+      update: {},
+    })
+  }
+
+  // User role gets settings:read + masters:read (read-only ERP access)
+  const userPermCodes = [PERMISSIONS.SETTINGS_READ, PERMISSIONS.MASTERS_READ]
+  const userPermIds = allPermissions.filter((p) => userPermCodes.includes(p.code as any))
+  for (const perm of userPermIds) {
+    await client.rolePermission.upsert({
+      where: {
+        roleId_permissionId: { roleId: userRole.id, permissionId: perm.id },
+      },
+      create: { roleId: userRole.id, permissionId: perm.id },
+      update: {},
+    })
+  }
+
+  const companySettings = {
+    companyName: 'FinERP',
+    openingCashBalance: 0,
+  }
+
+  await client.appSetting.upsert({
+    where: { key: 'company' },
+    create: {
+      key: 'company',
+      value: companySettings,
+    },
+    update: { value: companySettings },
+  })
+
+  const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase()
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD
+  if (adminEmail && adminPassword) {
+    const passwordHash = await argon2.hash(adminPassword, { type: argon2.argon2id })
+    const existing = await client.user.findFirst({
+      where: { email: adminEmail, deletedAt: null },
+    })
+    const adminUser = existing
+      ? await client.user.update({
+          where: { id: existing.id },
+          data: { passwordHash, name: 'Administrator', isActive: true },
+        })
+      : await client.user.create({
+          data: {
+            email: adminEmail,
+            name: 'Administrator',
+            passwordHash,
+            isActive: true,
+            emailVerifiedAt: new Date(),
+          },
+        })
+
+    await client.userRole.upsert({
+      where: { userId_roleId: { userId: adminUser.id, roleId: adminRole.id } },
+      create: { userId: adminUser.id, roleId: adminRole.id },
+      update: {},
+    })
+  }
+}
