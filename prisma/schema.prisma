@@ -12,19 +12,26 @@ model User {
   email           String    @db.VarChar(255)
   name            String    @db.VarChar(255)
   passwordHash    String    @map("password_hash") @db.VarChar(255)
+  phone           String?   @db.VarChar(32)
   isActive        Boolean   @default(true) @map("is_active")
   emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
   lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(6)
+  districtId      String?   @map("district_id") @db.Uuid
+  agencyId        String?   @map("agency_id") @db.Uuid
   deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  userRoles            UserRole[]
-  refreshTokens        RefreshToken[]
-  passwordResetTokens  PasswordResetToken[]
-  auditLogs            AuditLog[]
+  district            District? @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  agency              Agency?   @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  userRoles           UserRole[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs           AuditLog[]
 
   @@index([isActive], map: "users_is_active_idx")
+  @@index([districtId], map: "users_district_id_idx")
+  @@index([agencyId], map: "users_agency_id_idx")
   @@map("users")
 }
 
@@ -34,6 +41,7 @@ model Role {
   name        String    @db.VarChar(128)
   description String?   @db.Text
   isSystem    Boolean   @default(false) @map("is_system")
+  isActive    Boolean   @default(true) @map("is_active")
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -41,6 +49,7 @@ model Role {
   userRoles       UserRole[]
   rolePermissions RolePermission[]
 
+  @@index([isActive], map: "roles_is_active_idx")
   @@map("roles")
 }
 
@@ -149,9 +158,74 @@ enum EntityStatus {
   @@map("entity_status")
 }
 
+model District {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(255)
+  status    EntityStatus @default(active)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  agencies Agency[]
+  users    User[]
+
+  @@index([status], map: "districts_status_idx")
+  @@index([name], map: "districts_name_idx")
+  @@map("districts")
+}
+
+model Agency {
+  id         String       @id @default(uuid()) @db.Uuid
+  districtId String       @map("district_id") @db.Uuid
+  name       String       @db.VarChar(255)
+  status     EntityStatus @default(active)
+  deletedAt  DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  district District @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  users    User[]
+
+  @@index([districtId], map: "agencies_district_id_idx")
+  @@index([status], map: "agencies_status_idx")
+  @@map("agencies")
+}
+
+model Category {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(255)
+  status    EntityStatus @default(active)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subCategories SubCategory[]
+
+  @@index([status], map: "categories_status_idx")
+  @@index([name], map: "categories_name_idx")
+  @@map("categories")
+}
+
+model SubCategory {
+  id         String       @id @default(uuid()) @db.Uuid
+  categoryId String       @map("category_id") @db.Uuid
+  name       String       @db.VarChar(255)
+  status     EntityStatus @default(active)
+  deletedAt  DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([categoryId], map: "sub_categories_category_id_idx")
+  @@index([status], map: "sub_categories_status_idx")
+  @@map("sub_categories")
+}
+
 model Bank {
   id             String       @id @default(uuid()) @db.Uuid
   name           String       @db.VarChar(255)
+  accountName    String       @default("") @map("account_name") @db.VarChar(255)
   accountNumber  String       @map("account_number") @db.VarChar(64)
   ifsc           String       @db.VarChar(16)
   branchAddress  String       @default("") @map("branch_address") @db.Text
@@ -159,10 +233,10 @@ model Bank {
   ccLimit        Decimal?     @map("cc_limit") @db.Decimal(18, 2)
   status         EntityStatus @default(active)
   notes          String?      @db.Text
+  deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz(6)
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([name], map: "banks_name_key")
   @@index([status], map: "banks_status_idx")
   @@map("banks")
 }

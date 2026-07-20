@@ -1,18 +1,18 @@
 import { z } from 'zod'
-import { paginationSchema } from './common.validator.js'
+import { entityStatusSchema, masterListQuerySchema } from './common.validator.js'
 
-export const entityStatusSchema = z.enum(['active', 'inactive'])
+export { entityStatusSchema }
 
-export const listBanksQuerySchema = paginationSchema.extend({
-  search: z.string().trim().optional(),
-  status: entityStatusSchema.optional(),
-  sortBy: z.enum(['name', 'createdAt', 'openingBalance']).default('name'),
-  sortOrder: z.enum(['asc', 'desc']).default('asc'),
-})
+export const listBanksQuerySchema = masterListQuerySchema([
+  'name',
+  'createdAt',
+  'openingBalance',
+] as const)
 
 export const createBankBodySchema = z
   .object({
     name: z.string().trim().min(1).max(255),
+    accountName: z.string().trim().max(255).optional().default(''),
     accountNumber: z.string().trim().min(1).max(64),
     ifsc: z.string().trim().min(1).max(16),
     branchAddress: z.string().trim().max(2000).optional().default(''),

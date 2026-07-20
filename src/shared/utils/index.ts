@@ -58,3 +58,24 @@ export function pickDisplayRole(roleCodes: string[]): string {
   if (roleCodes.includes('user')) return 'user'
   return roleCodes[0] ?? 'user'
 }
+
+/** Lowercase slug for role codes from display names. */
+export function slugifyRoleCode(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64)
+  return slug || 'role'
+}
+
+export function paginatedResult<T>(items: T[], page: number, limit: number, total: number) {
+  return {
+    items,
+    page,
+    limit,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / limit)),
+  }
+}

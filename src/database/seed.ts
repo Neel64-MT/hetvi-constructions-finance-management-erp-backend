@@ -1,5 +1,12 @@
 import { PrismaClient } from '@prisma/client'
 import argon2 from 'argon2'
+import {
+  DEFAULT_APPLICATION_SETTINGS,
+  DEFAULT_COMPANY_SETTINGS,
+  DEFAULT_FINANCIAL_YEAR_SETTINGS,
+  DEFAULT_PREFERENCES_SETTINGS,
+  SETTINGS_KEYS,
+} from '../constants/settingsKeys.js'
 import { PERMISSIONS, ROLE_CODES } from '../constants/permissions.js'
 
 const permissionSelect = { id: true, code: true } as const
@@ -88,7 +95,9 @@ export async function runSeed(client: PrismaClient): Promise<void> {
 
   // User role gets settings:read + masters:read (read-only ERP access)
   const userPermCodes = [PERMISSIONS.SETTINGS_READ, PERMISSIONS.MASTERS_READ]
-  const userPermIds = allPermissions.filter((p) => userPermCodes.includes(p.code as any))
+  const userPermIds = allPermissions.filter((p): p is SeedPermission =>
+    userPermCodes.includes(p.code as (typeof userPermCodes)[number]),
+  )
   for (const perm of userPermIds) {
     await client.rolePermission.upsert({
       where: {
@@ -99,19 +108,20 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     })
   }
 
-  const companySettings = {
-    companyName: 'FinERP',
-    openingCashBalance: 0,
-  }
+  const settingsToSeed = [
+    { key: SETTINGS_KEYS.COMPANY, value: DEFAULT_COMPANY_SETTINGS },
+    { key: SETTINGS_KEYS.APPLICATION, value: DEFAULT_APPLICATION_SETTINGS },
+    { key: SETTINGS_KEYS.FINANCIAL_YEAR, value: DEFAULT_FINANCIAL_YEAR_SETTINGS },
+    { key: SETTINGS_KEYS.PREFERENCES, value: DEFAULT_PREFERENCES_SETTINGS },
+  ]
 
-  await client.appSetting.upsert({
-    where: { key: 'company' },
-    create: {
-      key: 'company',
-      value: companySettings,
-    },
-    update: { value: companySettings },
-  })
+  for (const setting of settingsToSeed) {
+    await client.appSetting.upsert({
+      where: { key: setting.key },
+      create: { key: setting.key, value: setting.value },
+      update: {},
+    })
+  }
 
   const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase()
   const adminPassword = process.env.SEED_ADMIN_PASSWORD

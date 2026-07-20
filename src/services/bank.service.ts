@@ -1,11 +1,16 @@
 import type { Bank } from '@prisma/client'
-import { ConflictError, NotFoundError } from '../shared/exceptions/AppError.js'
+import type { Request } from 'express'
+import { AuditAction } from '../enums/auditAction.enum.js'
 import { bankRepository } from '../repositories/bank.repository.js'
+import { logMasterAudit } from '../shared/audit/auditMaster.js'
+import { ConflictError, NotFoundError } from '../shared/exceptions/AppError.js'
+import { paginatedResult } from '../shared/utils/index.js'
 import type { CreateBankBody, ListBanksQuery, UpdateBankBody } from '../validators/bank.validator.js'
 
 export interface BankDto {
   id: string
   name: string
+  accountName: string
   accountNumber: string
   ifsc: string
   branchAddress: string
@@ -26,6 +31,7 @@ export function mapBank(row: Bank): BankDto {
   return {
     id: row.id,
     name: row.name,
+    accountName: row.accountName,
     accountNumber: row.accountNumber,
     ifsc: row.ifsc,
     branchAddress: row.branchAddress,
@@ -49,13 +55,7 @@ export class BankService {
     const skip = (query.page - 1) * query.limit
     const orderBy = { [query.sortBy]: query.sortOrder }
     const [rows, total] = await bankRepository.list(where, skip, query.limit, orderBy)
-    return {
-      items: rows.map(mapBank),
-      page: query.page,
-      limit: query.limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / query.limit)),
-    }
+    return paginatedResult(rows.map(mapBank), query.page, query.limit, total)
   }
 
   async getById(id: string): Promise<BankDto> {
@@ -64,11 +64,12 @@ export class BankService {
     return mapBank(row)
   }
 
-  async create(body: CreateBankBody): Promise<BankDto> {
+  async create(body: CreateBankBody, req: Request): Promise<BankDto> {
     const existing = await bankRepository.findByName(body.name.trim())
     if (existing) throw new ConflictError('A bank with this name already exists')
     const row = await bankRepository.create({
       name: body.name.trim(),
+      accountName: body.accountName?.trim() ?? '',
       accountNumber: body.accountNumber.trim(),
       ifsc: body.ifsc.trim(),
       branchAddress: body.branchAddress ?? '',
@@ -77,10 +78,11 @@ export class BankService {
       notes: body.notes ?? null,
       status: body.status ?? 'active',
     })
+    await logMasterAudit(req, AuditAction.MASTERS_CREATE, 'bank', row.id)
     return mapBank(row)
   }
 
-  async update(id: string, body: UpdateBankBody): Promise<BankDto> {
+  async update(id: string, body: UpdateBankBody, req: Request): Promise<BankDto> {
     const current = await bankRepository.findById(id)
     if (!current) throw new NotFoundError('Bank not found')
     if (body.name && body.name.trim().toLowerCase() !== current.name.toLowerCase()) {
@@ -89,6 +91,7 @@ export class BankService {
     }
     const row = await bankRepository.update(id, {
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+      ...(body.accountName !== undefined ? { accountName: body.accountName.trim() } : {}),
       ...(body.accountNumber !== undefined ? { accountNumber: body.accountNumber.trim() } : {}),
       ...(body.ifsc !== undefined ? { ifsc: body.ifsc.trim() } : {}),
       ...(body.branchAddress !== undefined ? { branchAddress: body.branchAddress } : {}),
@@ -97,21 +100,23 @@ export class BankService {
       ...(body.notes !== undefined ? { notes: body.notes ?? null } : {}),
       ...(body.status !== undefined ? { status: body.status } : {}),
     })
+    await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'bank', id)
     return mapBank(row)
   }
 
-  async setStatus(id: string, status: 'active' | 'inactive'): Promise<BankDto> {
+  async setStatus(id: string, status: 'active' | 'inactive', req: Request): Promise<BankDto> {
     const current = await bankRepository.findById(id)
     if (!current) throw new NotFoundError('Bank not found')
     const row = await bankRepository.updateStatus(id, status)
+    await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'bank', id, { status })
     return mapBank(row)
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, req: Request): Promise<void> {
     const current = await bankRepository.findById(id)
     if (!current) throw new NotFoundError('Bank not found')
-    // bank_entries FK check added in wave 2
-    await bankRepository.delete(id)
+    await bankRepository.softDelete(id)
+    await logMasterAudit(req, AuditAction.MASTERS_DELETE, 'bank', id)
   }
 }
 

@@ -6,4 +6,8 @@ export enum AuditAction {
   AUTH_SIGNUP = 'auth.signup',
   AUTH_PASSWORD_RESET_REQUEST = 'auth.password_reset_request',
   AUTH_PASSWORD_RESET = 'auth.password_reset',
+  MASTERS_CREATE = 'masters.create',
+  MASTERS_UPDATE = 'masters.update',
+  MASTERS_DELETE = 'masters.delete',
+  SETTINGS_UPDATE = 'settings.update',
 }
