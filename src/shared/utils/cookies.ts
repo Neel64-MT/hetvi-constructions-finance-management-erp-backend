@@ -2,8 +2,8 @@ import type { Request, Response } from 'express'
 import { env } from '../../config/env.js'
 import { addDurationMs } from './index.js'
 
-export function setRefreshTokenCookie(res: Response, rawToken: string): void {
-  const expires = addDurationMs(env.REFRESH_TOKEN_EXPIRES_IN)
+export function setRefreshTokenCookie(res: Response, rawToken: string, expiresAt?: Date): void {
+  const expires = expiresAt ?? addDurationMs(env.REFRESH_TOKEN_EXPIRES_IN)
   res.cookie(env.REFRESH_COOKIE_NAME, rawToken, {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',

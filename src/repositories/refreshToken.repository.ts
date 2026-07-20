@@ -6,6 +6,7 @@ export class RefreshTokenRepository {
     userId: string
     rawToken: string
     expiresAt: Date
+    rememberMe?: boolean
     ipAddress?: string
     userAgent?: string
   }) {
@@ -14,6 +15,7 @@ export class RefreshTokenRepository {
         userId: data.userId,
         tokenHash: hashToken(data.rawToken),
         expiresAt: data.expiresAt,
+        rememberMe: data.rememberMe ?? false,
         ipAddress: data.ipAddress,
         userAgent: data.userAgent,
       },

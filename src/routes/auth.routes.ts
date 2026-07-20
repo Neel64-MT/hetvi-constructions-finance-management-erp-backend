@@ -4,6 +4,7 @@ import {
   forgotPassword,
   login,
   logout,
+  logoutAll,
   me,
   refresh,
   resetPassword,
@@ -29,6 +30,7 @@ router.post('/login', validate({ body: loginBodySchema }), login)
 router.post('/signup', validate({ body: signupBodySchema }), signup)
 router.post('/refresh', refresh)
 router.post('/logout', optionalAuthenticate, logout)
+router.post('/logout-all', authenticate, logoutAll)
 router.post('/forgot-password', validate({ body: forgotPasswordBodySchema }), forgotPassword)
 router.post('/reset-password', validate({ body: resetPasswordBodySchema }), resetPassword)
 

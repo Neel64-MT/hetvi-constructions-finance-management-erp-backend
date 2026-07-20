@@ -34,6 +34,7 @@ const envSchema = z.object({
 
   REFRESH_COOKIE_NAME: z.string().min(1).default('finerp_refresh'),
   REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default('7d'),
+  REFRESH_TOKEN_REMEMBER_EXPIRES_IN: z.string().min(1).default('30d'),
   REFRESH_TOKEN_BYTES: z.coerce.number().int().min(32).max(128).default(64),
 
   ARGON2_MEMORY: z.coerce.number().int().positive().optional(),
@@ -147,6 +148,7 @@ function parseEnv(): Env {
     JWT_AUDIENCE: data.JWT_AUDIENCE,
     REFRESH_COOKIE_NAME: data.REFRESH_COOKIE_NAME,
     REFRESH_TOKEN_EXPIRES_IN: data.REFRESH_TOKEN_EXPIRES_IN,
+    REFRESH_TOKEN_REMEMBER_EXPIRES_IN: data.REFRESH_TOKEN_REMEMBER_EXPIRES_IN,
     REFRESH_TOKEN_BYTES: data.REFRESH_TOKEN_BYTES,
     ARGON2_MEMORY: data.ARGON2_MEMORY,
     ARGON2_TIME: data.ARGON2_TIME,

@@ -5,7 +5,7 @@ export const loginBodySchema = z
   .object({
     email: emailSchema,
     password: passwordSchema,
-    rememberMe: z.boolean().optional().default(true),
+    rememberMe: z.boolean().optional().default(false),
   })
   .strict()
 

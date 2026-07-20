@@ -13,6 +13,8 @@ export interface AuthUserResponse {
   name: string
   email: string
   role: string
+  roles: RoleCode[]
+  permissions: string[]
 }
 
 export interface ApiMeta {

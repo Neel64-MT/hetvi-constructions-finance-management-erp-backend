@@ -4,6 +4,7 @@ import { ROLE_CODES } from '../constants/permissions.js'
 import { authService } from '../services/auth.service.js'
 import { AuthenticationError } from '../shared/exceptions/AppError.js'
 import { sendSuccess } from '../shared/responses/apiResponse.js'
+import type { AuthUserResponse } from '../shared/types/index.js'
 import {
   clearRefreshTokenCookie,
   getRefreshTokenFromRequest,
@@ -17,27 +18,27 @@ import type {
   SignupBody,
 } from '../validators/auth.validator.js'
 
-function toPublicUser(
-  user: Awaited<ReturnType<typeof authService.getMe>>,
-): { id: string; name: string; email: string; role: string } {
+function toPublicUser(user: AuthUserResponse): AuthUserResponse {
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role,
+    roles: user.roles,
+    permissions: user.permissions,
   }
 }
 
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as LoginBody
   const result = await authService.login(body, req)
-  setRefreshTokenCookie(res, result.refreshToken)
+  setRefreshTokenCookie(res, result.refreshToken, result.refreshTokenExpiresAt)
   sendSuccess(
     res,
     {
       accessToken: result.accessToken,
       expiresIn: result.expiresIn,
-      user: toPublicUser(result.user as Awaited<ReturnType<typeof authService.getMe>>),
+      user: toPublicUser(result.user),
     },
     'Login successful',
     HTTP_STATUS.OK,
@@ -48,13 +49,13 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
 export const signup = asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as SignupBody
   const result = await authService.signup(body, req)
-  setRefreshTokenCookie(res, result.refreshToken)
+  setRefreshTokenCookie(res, result.refreshToken, result.refreshTokenExpiresAt)
   sendSuccess(
     res,
     {
       accessToken: result.accessToken,
       expiresIn: result.expiresIn,
-      user: toPublicUser(result.user as Awaited<ReturnType<typeof authService.getMe>>),
+      user: toPublicUser(result.user),
     },
     'Signup successful',
     HTTP_STATUS.CREATED,
@@ -68,13 +69,13 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
     throw new AuthenticationError('Refresh token missing')
   }
   const result = await authService.refresh(raw, req)
-  setRefreshTokenCookie(res, result.refreshToken)
+  setRefreshTokenCookie(res, result.refreshToken, result.refreshTokenExpiresAt)
   sendSuccess(
     res,
     {
       accessToken: result.accessToken,
       expiresIn: result.expiresIn,
-      user: toPublicUser(result.user as Awaited<ReturnType<typeof authService.getMe>>),
+      user: toPublicUser(result.user),
     },
     'Token refreshed',
     HTTP_STATUS.OK,
@@ -87,6 +88,12 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
   await authService.logout(raw, req, req.user?.id)
   clearRefreshTokenCookie(res)
   sendSuccess(res, null, 'Logged out', HTTP_STATUS.OK, getRequestId(req))
+})
+
+export const logoutAll = asyncHandler(async (req: Request, res: Response) => {
+  await authService.logoutAll(req.user!.id, req)
+  clearRefreshTokenCookie(res)
+  sendSuccess(res, null, 'Logged out from all devices', HTTP_STATUS.OK, getRequestId(req))
 })
 
 export const me = asyncHandler(async (req: Request, res: Response) => {

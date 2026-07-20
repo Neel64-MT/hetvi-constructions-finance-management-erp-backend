@@ -28,18 +28,20 @@ import { passwordService } from './password.service.js'
 import { permissionService } from './permission.service.js'
 import { tokenService } from './token.service.js'
 
+/** Precomputed Argon2id hash used only to equalize login timing when the user is missing/inactive. */
+const DUMMY_PASSWORD_HASH =
+  '$argon2id$v=19$m=65536,t=3,p=4$gqgJscUcxVXSErIpjKfLVQ$M7QQgfyefaHaHZY071LUcgG+HRSHNJqfveu+FxwVnIw'
+
 export interface AuthTokensResult {
   accessToken: string
   expiresIn: string
   refreshToken: string
+  refreshTokenExpiresAt: Date
   user: AuthUserResponse
 }
 
 export class AuthService {
-  private mapUserResponse(user: UserWithRoles, permissions: string[]): AuthUserResponse & {
-    roles: RoleCode[]
-    permissions: string[]
-  } {
+  private mapUserResponse(user: UserWithRoles, permissions: string[]): AuthUserResponse {
     const roles = user.userRoles.map((ur) => ur.role.code as RoleCode)
     return {
       id: user.id,
@@ -55,11 +57,16 @@ export class AuthService {
     return user.userRoles.map((ur) => ur.role.code as RoleCode)
   }
 
+  private refreshExpiresIn(rememberMe: boolean): string {
+    return rememberMe ? env.REFRESH_TOKEN_REMEMBER_EXPIRES_IN : env.REFRESH_TOKEN_EXPIRES_IN
+  }
+
   async login(body: LoginBody, req: Request): Promise<AuthTokensResult> {
     const email = normalizeEmail(body.email)
     const user = await userRepository.findByEmail(email)
 
     if (!user || !user.isActive) {
+      await passwordService.verify(DUMMY_PASSWORD_HASH, body.password).catch(() => false)
       await this.logAuth(AuditAction.AUTH_LOGIN_FAILED, undefined, req, { email })
       throw new AuthenticationError('Invalid email or password')
     }
@@ -72,7 +79,7 @@ export class AuthService {
 
     await userRepository.updateLastLogin(user.id)
     await this.logAuth(AuditAction.AUTH_LOGIN, user.id, req)
-    return this.issueTokens(user, req)
+    return this.issueTokens(user, req, body.rememberMe)
   }
 
   async signup(body: SignupBody, req: Request): Promise<AuthTokensResult> {
@@ -96,7 +103,7 @@ export class AuthService {
     })
 
     await this.logAuth(AuditAction.AUTH_SIGNUP, user.id, req)
-    return this.issueTokens(user, req)
+    return this.issueTokens(user, req, false)
   }
 
   async refresh(rawRefreshToken: string, req: Request): Promise<AuthTokensResult> {
@@ -105,11 +112,14 @@ export class AuthService {
       throw new AuthenticationError('Invalid refresh token')
     }
 
+    const rememberMe = stored.rememberMe
+    const expiresAt = addDurationMs(this.refreshExpiresIn(rememberMe))
     const newRaw = generateOpaqueToken()
     const newRecord = await refreshTokenRepository.create({
       userId: stored.userId,
       rawToken: newRaw,
-      expiresAt: addDurationMs(env.REFRESH_TOKEN_EXPIRES_IN),
+      expiresAt,
+      rememberMe,
       ipAddress: getClientIp(req),
       userAgent: req.get('user-agent') ?? undefined,
     })
@@ -130,6 +140,7 @@ export class AuthService {
       accessToken: access.token,
       expiresIn: access.expiresIn,
       refreshToken: newRaw,
+      refreshTokenExpiresAt: expiresAt,
       user,
     }
   }
@@ -139,14 +150,19 @@ export class AuthService {
       const stored = await refreshTokenRepository.findValidByRawToken(rawRefreshToken)
       if (stored) {
         await refreshTokenRepository.revokeById(stored.id)
-        await this.logAuth(AuditAction.AUTH_LOGOUT, stored.userId, req)
+        await this.logAuth(AuditAction.AUTH_LOGOUT, stored.userId, req, { scope: 'current' })
         return
       }
     }
     if (userId) {
       await refreshTokenRepository.revokeAllForUser(userId)
-      await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req)
+      await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req, { scope: 'all' })
     }
+  }
+
+  async logoutAll(userId: string, req: Request): Promise<void> {
+    await refreshTokenRepository.revokeAllForUser(userId)
+    await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req, { scope: 'all' })
   }
 
   async forgotPassword(body: ForgotPasswordBody, req: Request): Promise<{ message: string; devToken?: string }> {
@@ -193,7 +209,7 @@ export class AuthService {
     await this.logAuth(AuditAction.AUTH_PASSWORD_RESET, record.userId, req)
   }
 
-  async getMe(userId: string): Promise<AuthUserResponse & { roles: RoleCode[]; permissions: string[] }> {
+  async getMe(userId: string): Promise<AuthUserResponse> {
     const user = await userRepository.findById(userId)
     if (!user) {
       throw new AuthenticationError('User not found')
@@ -203,15 +219,21 @@ export class AuthService {
     return this.mapUserResponse(user, permissions)
   }
 
-  private async issueTokens(user: UserWithRoles, req: Request): Promise<AuthTokensResult> {
+  private async issueTokens(
+    user: UserWithRoles,
+    req: Request,
+    rememberMe: boolean,
+  ): Promise<AuthTokensResult> {
     const roleCodes = this.getRoleCodes(user)
     const permissions = await permissionService.getPermissionsForRoles(roleCodes)
     const rawRefresh = generateOpaqueToken()
+    const expiresAt = addDurationMs(this.refreshExpiresIn(rememberMe))
 
     await refreshTokenRepository.create({
       userId: user.id,
       rawToken: rawRefresh,
-      expiresAt: addDurationMs(env.REFRESH_TOKEN_EXPIRES_IN),
+      expiresAt,
+      rememberMe,
       ipAddress: getClientIp(req),
       userAgent: req.get('user-agent') ?? undefined,
     })
@@ -226,6 +248,7 @@ export class AuthService {
       accessToken: access.token,
       expiresIn: access.expiresIn,
       refreshToken: rawRefresh,
+      refreshTokenExpiresAt: expiresAt,
       user: this.mapUserResponse(user, permissions),
     }
   }
