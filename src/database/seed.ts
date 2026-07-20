@@ -48,6 +48,18 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       module: 'masters',
       description: 'Create and update master data',
     },
+    {
+      code: PERMISSIONS.FINANCE_READ,
+      name: 'Read finance',
+      module: 'finance',
+      description: 'View income, expense, and register transactions',
+    },
+    {
+      code: PERMISSIONS.FINANCE_WRITE,
+      name: 'Write finance',
+      module: 'finance',
+      description: 'Create and update finance transactions',
+    },
   ]
 
   for (const p of permissions) {
@@ -94,7 +106,7 @@ export async function runSeed(client: PrismaClient): Promise<void> {
   }
 
   // User role gets settings:read + masters:read (read-only ERP access)
-  const userPermCodes = [PERMISSIONS.SETTINGS_READ, PERMISSIONS.MASTERS_READ]
+  const userPermCodes = [PERMISSIONS.SETTINGS_READ, PERMISSIONS.MASTERS_READ, PERMISSIONS.FINANCE_READ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>
     userPermCodes.includes(p.code as (typeof userPermCodes)[number]),
   )

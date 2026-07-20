@@ -7,6 +7,11 @@ const companySectionSchema = z
     address: z.string().trim().max(2000).optional(),
     gstin: z.string().trim().max(32).optional(),
     openingCashBalance: z.coerce.number().finite().optional(),
+    cashLedgerFromDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'cashLedgerFromDate must be YYYY-MM-DD')
+      .nullable()
+      .optional(),
   })
   .strict()
 

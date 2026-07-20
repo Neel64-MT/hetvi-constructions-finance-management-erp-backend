@@ -9,12 +9,23 @@ import agenciesRoutes from '../modules/agencies/agencies.routes.js'
 import categoriesRoutes from '../modules/categories/categories.routes.js'
 import subCategoriesRoutes from '../modules/sub-categories/sub-categories.routes.js'
 import settingsRoutes from '../modules/settings/settings.routes.js'
+import bankEntriesRoutes from '../modules/bank-entries/bank-entries.routes.js'
+import cashEntriesRoutes from '../modules/cash-entries/cash-entries.routes.js'
+import incomesRoutes from '../modules/incomes/incomes.routes.js'
+import expensesRoutes from '../modules/expenses/expenses.routes.js'
+import {
+  bankOpeningBalanceRouter,
+  cashDailyBalancesRouter,
+  openingRouter,
+  transfersRouter,
+} from '../modules/finance/finance.routes.js'
 
 const router = Router()
 
 router.use('/health', healthRoutes)
 router.use('/auth', authRoutes)
 router.use('/banks', banksRoutes)
+router.use('/banks', bankOpeningBalanceRouter)
 router.use('/roles', rolesRoutes)
 router.use('/users', usersRoutes)
 router.use('/districts', districtsRoutes)
@@ -22,5 +33,12 @@ router.use('/agencies', agenciesRoutes)
 router.use('/categories', categoriesRoutes)
 router.use('/sub-categories', subCategoriesRoutes)
 router.use('/settings', settingsRoutes)
+router.use('/bank-entries', bankEntriesRoutes)
+router.use('/cash-entries', cashEntriesRoutes)
+router.use('/incomes', incomesRoutes)
+router.use('/expenses', expensesRoutes)
+router.use('/transfers', transfersRouter)
+router.use('/finance/opening-balances', openingRouter)
+router.use('/finance/cash-daily-balances', cashDailyBalancesRouter)
 
 export default router

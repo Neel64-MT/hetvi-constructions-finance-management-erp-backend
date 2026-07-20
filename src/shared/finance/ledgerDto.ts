@@ -1,0 +1,112 @@
+import type { BankEntryWithRelations } from '../../repositories/bankEntry.repository.js'
+import type { CashEntryWithRelations } from '../../repositories/cashEntry.repository.js'
+import { decimalToNumber, formatDateOnly } from '../finance/money.js'
+
+export type RegisterType = 'bank' | 'cash'
+
+export interface LedgerEntryDto {
+  id: string
+  registerType: RegisterType
+  date: string
+  title: string
+  entryType: 'credit' | 'debit'
+  amount: number
+  entryClass: string
+  flowType: 'income' | 'expense' | null
+  source: string
+  bankId?: string
+  bankName?: string
+  categoryId?: string
+  categoryName?: string
+  subCategoryId?: string
+  subCategoryName?: string
+  agencyId?: string
+  agencyName?: string
+  districtId?: string
+  districtName?: string
+  reference?: string
+  notes?: string
+  capexOpex?: string
+  attachmentKey?: string
+  previousBalance: number
+  balanceAfter: number
+  transferId?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
+  return {
+    id: row.id,
+    registerType: 'bank',
+    date: formatDateOnly(row.date),
+    title: row.title,
+    entryType: row.entryType,
+    amount: decimalToNumber(row.amount),
+    entryClass: row.entryClass,
+    flowType: row.flowType,
+    source: row.source,
+    bankId: row.bankId,
+    bankName: row.bank.name,
+    categoryId: row.categoryId ?? undefined,
+    categoryName: row.category?.name,
+    subCategoryId: row.subCategoryId ?? undefined,
+    subCategoryName: row.subCategory?.name,
+    agencyId: row.agencyId ?? undefined,
+    agencyName: row.agency?.name,
+    districtId: row.districtId ?? undefined,
+    districtName: row.district?.name,
+    reference: row.reference ?? undefined,
+    notes: row.notes ?? undefined,
+    capexOpex: row.capexOpex ?? undefined,
+    attachmentKey: row.attachmentKey ?? undefined,
+    previousBalance: decimalToNumber(row.previousBalance),
+    balanceAfter: decimalToNumber(row.balanceAfter),
+    transferId: row.transferId ?? undefined,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }
+}
+
+export function mapCashEntry(row: CashEntryWithRelations): LedgerEntryDto {
+  return {
+    id: row.id,
+    registerType: 'cash',
+    date: formatDateOnly(row.date),
+    title: row.title,
+    entryType: row.entryType,
+    amount: decimalToNumber(row.amount),
+    entryClass: row.entryClass,
+    flowType: row.flowType,
+    source: row.source,
+    categoryId: row.categoryId ?? undefined,
+    categoryName: row.category?.name,
+    subCategoryId: row.subCategoryId ?? undefined,
+    subCategoryName: row.subCategory?.name,
+    agencyId: row.agencyId ?? undefined,
+    agencyName: row.agency?.name,
+    districtId: row.districtId ?? undefined,
+    districtName: row.district?.name,
+    reference: row.reference ?? undefined,
+    notes: row.notes ?? undefined,
+    capexOpex: row.capexOpex ?? undefined,
+    attachmentKey: row.attachmentKey ?? undefined,
+    previousBalance: decimalToNumber(row.previousBalance),
+    balanceAfter: decimalToNumber(row.balanceAfter),
+    transferId: row.transferId ?? undefined,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }
+}
+
+export function mergeSortLedgerEntries(
+  items: LedgerEntryDto[],
+  sortOrder: 'asc' | 'desc',
+): LedgerEntryDto[] {
+  const dir = sortOrder === 'asc' ? 1 : -1
+  return items.slice().sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -dir : dir
+    if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -dir : dir
+    return a.id < b.id ? -dir : dir
+  })
+}

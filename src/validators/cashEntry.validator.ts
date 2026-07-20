@@ -1,0 +1,60 @@
+import { z } from 'zod'
+import {
+  amountSchema,
+  attachmentKeySchema,
+  capexOpexSchema,
+  cashOperationSchema,
+  dateOnlySchema,
+  entryTypeSchema,
+  financeListQuerySchema,
+  referenceSchema,
+  remarksSchema,
+  titleSchema,
+} from './finance.validator.js'
+
+export const listCashEntriesQuerySchema = financeListQuerySchema([
+  'date',
+  'createdAt',
+  'amount',
+  'title',
+] as const)
+
+const cashEntryBodyBase = z
+  .object({
+    operation: cashOperationSchema,
+    entryType: entryTypeSchema.optional(),
+    date: dateOnlySchema,
+    title: titleSchema,
+    amount: amountSchema,
+    categoryId: z.string().uuid().optional(),
+    subCategoryId: z.string().uuid().optional(),
+    agencyId: z.string().uuid().optional(),
+    districtId: z.string().uuid().optional(),
+    reference: referenceSchema,
+    notes: remarksSchema,
+    capexOpex: capexOpexSchema,
+    attachmentKey: attachmentKeySchema,
+  })
+  .strict()
+
+export const createCashEntryBodySchema = cashEntryBodyBase.superRefine((val, ctx) => {
+  if (val.operation === 'adjustment' && !val.entryType) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'entryType is required for adjustment',
+      path: ['entryType'],
+    })
+  }
+})
+
+export const updateCashEntryBodySchema = cashEntryBodyBase
+  .omit({ operation: true })
+  .partial()
+  .extend({
+    operation: cashOperationSchema.optional(),
+  })
+  .strict()
+
+export type ListCashEntriesQuery = z.infer<typeof listCashEntriesQuerySchema>
+export type CreateCashEntryBody = z.infer<typeof createCashEntryBodySchema>
+export type UpdateCashEntryBody = z.infer<typeof updateCashEntryBodySchema>

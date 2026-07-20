@@ -8,8 +8,9 @@ import {
 } from '../constants/settingsKeys.js'
 import { AuditAction } from '../enums/auditAction.enum.js'
 import { settingRepository } from '../repositories/setting.repository.js'
+import { cashEntryRepository } from '../repositories/cashEntry.repository.js'
 import { logMasterAudit } from '../shared/audit/auditMaster.js'
-import { NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
+import { ConflictError, NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
 import {
   applicationValueSchema,
   companyValueSchema,
@@ -72,6 +73,20 @@ export class SettingService {
       const patch = body[key]
       if (!patch) continue
       const current = await this.getByKey(key)
+      if (
+        key === SETTINGS_KEYS.COMPANY &&
+        patch &&
+        typeof patch === 'object' &&
+        'openingCashBalance' in patch &&
+        patch.openingCashBalance !== (current as { openingCashBalance?: number }).openingCashBalance
+      ) {
+        const hasCashEntries = await cashEntryRepository.hasAny()
+        if (hasCashEntries) {
+          throw new ConflictError(
+            'Opening cash balance cannot be changed after transactions exist; use PATCH /finance/opening-balances/cash or adjustment entries',
+          )
+        }
+      }
       const merged = { ...current, ...patch }
       const parsed = keySchemas[key].parse(merged)
       await settingRepository.upsert(key, parsed as Prisma.InputJsonValue)

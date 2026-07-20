@@ -10,4 +10,10 @@ export enum AuditAction {
   MASTERS_UPDATE = 'masters.update',
   MASTERS_DELETE = 'masters.delete',
   SETTINGS_UPDATE = 'settings.update',
+  FINANCE_CREATE = 'finance.create',
+  FINANCE_UPDATE = 'finance.update',
+  FINANCE_DELETE = 'finance.delete',
+  FINANCE_TRANSFER = 'finance.transfer',
+  FINANCE_OPENING_BALANCE = 'finance.opening_balance',
+  FINANCE_CASH_DAY_CLOSE = 'finance.cash_day_close',
 }

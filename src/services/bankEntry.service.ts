@@ -1,0 +1,250 @@
+import type { Request } from 'express'
+import type { Prisma } from '@prisma/client'
+import { prisma } from '../database/prisma.client.js'
+import { AuditAction } from '../enums/auditAction.enum.js'
+import {
+  bankEntryInclude,
+  bankEntryRepository,
+} from '../repositories/bankEntry.repository.js'
+import { logFinanceAudit } from '../shared/audit/auditFinance.js'
+import { NotFoundError, ConflictError } from '../shared/exceptions/AppError.js'
+import { mapBankEntry } from '../shared/finance/ledgerDto.js'
+import { parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
+import { bankOperationToEntry, DEFAULT_CAPEX } from '../shared/finance/operations.js'
+import { paginatedResult } from '../shared/utils/index.js'
+import type {
+  CreateBankEntryBody,
+  ListBankEntriesQuery,
+  UpdateBankEntryBody,
+} from '../validators/bankEntry.validator.js'
+import {
+  assertBankDebitAllowed,
+  lockBankRow,
+  getCurrentBankBalance,
+  recalculateBankSnapshots,
+} from './finance/balance.service.js'
+import {
+  assertIdempotencyFree,
+  assertManualSource,
+  validateActiveBank,
+  validateAgencyDistrict,
+  validateCategoryPair,
+} from './finance/financeValidation.service.js'
+
+function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput {
+  const search = query.search?.trim()
+  return {
+    ...(query.bankId ? { bankId: query.bankId } : {}),
+    ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+    ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
+    ...(query.agencyId ? { agencyId: query.agencyId } : {}),
+    ...(query.districtId ? { districtId: query.districtId } : {}),
+    ...(query.entryClass ? { entryClass: query.entryClass } : {}),
+    ...(query.flowType ? { flowType: query.flowType } : {}),
+    ...(query.entryType ? { entryType: query.entryType } : {}),
+    ...(query.fromDate || query.toDate
+      ? {
+          date: {
+            ...(query.fromDate ? { gte: parseDateOnly(query.fromDate) } : {}),
+            ...(query.toDate ? { lte: parseDateOnly(query.toDate) } : {}),
+          },
+        }
+      : {}),
+    ...(search
+      ? {
+          OR: [
+            { title: { contains: search, mode: 'insensitive' as const } },
+            { reference: { contains: search, mode: 'insensitive' as const } },
+          ],
+        }
+      : {}),
+  }
+}
+
+function getIdempotencyKey(req: Request): string | undefined {
+  const key = req.get('Idempotency-Key')?.trim()
+  return key || undefined
+}
+
+export class BankEntryService {
+  async list(query: ListBankEntriesQuery) {
+    if (query.export === 'csv') {
+      return { exportNotImplemented: true, message: 'CSV export is not implemented yet' }
+    }
+    const where = buildBankWhere(query)
+    const skip = (query.page - 1) * query.limit
+    const orderBy = { [query.sortBy]: query.sortOrder }
+    const [rows, total] = await bankEntryRepository.list(where, skip, query.limit, orderBy)
+    let summaryCurrent: number | undefined
+    if (query.bankId) {
+      summaryCurrent = await prisma.$transaction(async (tx) => getCurrentBankBalance(tx, query.bankId!))
+    }
+    const result = paginatedResult(rows.map(mapBankEntry), query.page, query.limit, total)
+    return {
+      ...result,
+      summary: { currentBalance: summaryCurrent != null ? round2(summaryCurrent) : undefined },
+    }
+  }
+
+  async getById(id: string) {
+    const row = await bankEntryRepository.findById(id)
+    if (!row) throw new NotFoundError('Bank entry not found')
+    return mapBankEntry(row)
+  }
+
+  async create(body: CreateBankEntryBody, req: Request) {
+    const mapped = bankOperationToEntry(body.operation)
+    await validateActiveBank(body.bankId)
+    await validateCategoryPair(body.categoryId, body.subCategoryId)
+    const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
+    const amount = round2(body.amount)
+    const createdById = req.user?.id
+    const idempotencyKey = getIdempotencyKey(req)
+
+    const row = await prisma.$transaction(async (tx) => {
+      await lockBankRow(tx, body.bankId)
+      await assertIdempotencyFree(tx, 'bank', createdById, idempotencyKey)
+      if (mapped.entryType === 'debit') {
+        await assertBankDebitAllowed(tx, body.bankId, amount)
+      }
+      const created = await bankEntryRepository.create(
+        {
+          date: parseDateOnly(body.date),
+          title: body.title.trim(),
+          entryType: mapped.entryType,
+          amount,
+          entryClass: mapped.entryClass,
+          flowType: mapped.flowType,
+          bank: { connect: { id: body.bankId } },
+          category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
+          subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+          agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
+          district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
+          reference: body.reference?.trim() || null,
+          notes: body.notes?.trim() || null,
+          capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
+          source: 'manual',
+          attachmentKey: body.attachmentKey?.trim() || null,
+          idempotencyKey: idempotencyKey ?? null,
+          previousBalance: 0,
+          balanceAfter: 0,
+          createdBy: createdById ? { connect: { id: createdById } } : undefined,
+        },
+        tx,
+      )
+      await recalculateBankSnapshots(tx, body.bankId)
+      return tx.bankEntry.findUniqueOrThrow({
+        where: { id: created.id },
+        include: bankEntryInclude,
+      })
+    })
+
+    await logFinanceAudit(req, AuditAction.FINANCE_CREATE, 'bank_entry', row.id, {
+      operation: body.operation,
+      bankId: body.bankId,
+      amount,
+    })
+    return mapBankEntry(row)
+  }
+
+  async update(id: string, body: UpdateBankEntryBody, req: Request) {
+    const current = await bankEntryRepository.findByIdRaw(id)
+    if (!current) throw new NotFoundError('Bank entry not found')
+    await assertManualSource(current.source)
+
+    const operation = body.operation ?? this.inferOperation(current)
+    const mapped = bankOperationToEntry(operation)
+    const bankId = body.bankId ?? current.bankId
+    await validateActiveBank(bankId)
+    await validateCategoryPair(
+      body.categoryId !== undefined ? body.categoryId : current.categoryId,
+      body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
+    )
+    const geo = await validateAgencyDistrict(
+      body.agencyId !== undefined ? body.agencyId : current.agencyId,
+      body.districtId !== undefined ? body.districtId : current.districtId,
+    )
+    const amount = body.amount !== undefined ? round2(body.amount) : current.amount.toNumber()
+
+    const row = await prisma.$transaction(async (tx) => {
+      await lockBankRow(tx, bankId)
+      if (mapped.entryType === 'debit') {
+        let balance = await getCurrentBankBalance(tx, bankId)
+        balance = round2(
+          balance - signedAmount(current.entryType, current.amount.toNumber()),
+        )
+        const bank = await tx.bank.findFirst({ where: { id: bankId, deletedAt: null } })
+        const ccLimit = bank?.ccLimit != null ? bank.ccLimit.toNumber() : 0
+        if (amount > balance + ccLimit + 0.0001) {
+          throw new ConflictError('Insufficient bank balance', { balance, ccLimit, debitAmount: amount })
+        }
+      }
+      await bankEntryRepository.update(
+        id,
+        {
+          ...(body.date !== undefined ? { date: parseDateOnly(body.date) } : {}),
+          ...(body.title !== undefined ? { title: body.title.trim() } : {}),
+          entryType: mapped.entryType,
+          entryClass: mapped.entryClass,
+          flowType: mapped.flowType,
+          amount,
+          ...(body.bankId !== undefined ? { bank: { connect: { id: bankId } } } : {}),
+          category: body.categoryId
+            ? { connect: { id: body.categoryId } }
+            : body.categoryId === null
+              ? { disconnect: true }
+              : undefined,
+          subCategory: body.subCategoryId
+            ? { connect: { id: body.subCategoryId } }
+            : body.subCategoryId === null
+              ? { disconnect: true }
+              : undefined,
+          agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
+          district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
+          ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
+          ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),
+          ...(body.capexOpex !== undefined ? { capexOpex: body.capexOpex } : {}),
+          ...(body.attachmentKey !== undefined
+            ? { attachmentKey: body.attachmentKey?.trim() || null }
+            : {}),
+        },
+        tx,
+      )
+      await recalculateBankSnapshots(tx, bankId)
+      if (body.bankId && body.bankId !== current.bankId) {
+        await recalculateBankSnapshots(tx, current.bankId)
+      }
+      return tx.bankEntry.findUniqueOrThrow({ where: { id }, include: bankEntryInclude })
+    })
+
+    await logFinanceAudit(req, AuditAction.FINANCE_UPDATE, 'bank_entry', id)
+    return mapBankEntry(row)
+  }
+
+  async remove(id: string, req: Request) {
+    const current = await bankEntryRepository.findByIdRaw(id)
+    if (!current) throw new NotFoundError('Bank entry not found')
+    await assertManualSource(current.source)
+
+    await prisma.$transaction(async (tx) => {
+      await lockBankRow(tx, current.bankId)
+      await bankEntryRepository.softDelete(id, tx)
+      await recalculateBankSnapshots(tx, current.bankId)
+    })
+
+    await logFinanceAudit(req, AuditAction.FINANCE_DELETE, 'bank_entry', id)
+  }
+
+  private inferOperation(row: {
+    entryClass: string
+    flowType: string | null
+    entryType: string
+  }): 'deposit' | 'withdrawal' | 'income' | 'expense' {
+    if (row.entryClass === 'operating' && row.flowType === 'income') return 'income'
+    if (row.entryClass === 'operating' && row.flowType === 'expense') return 'expense'
+    if (row.entryType === 'credit') return 'deposit'
+    return 'withdrawal'
+  }
+}
+
+export const bankEntryService = new BankEntryService()

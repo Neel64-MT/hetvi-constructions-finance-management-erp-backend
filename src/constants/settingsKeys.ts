@@ -19,6 +19,12 @@ export const DEFAULT_COMPANY_SETTINGS = {
   address: '',
   gstin: '',
   openingCashBalance: 0,
+  /**
+   * YYYY-MM-DD: live cash balance uses openingCashBalance + entries on/after this date.
+   * Set by day-end close to next calendar day so closed days are not double-counted.
+   * Null = include all cash entries (pre-first-close / seed mode).
+   */
+  cashLedgerFromDate: null as string | null,
 } as const
 
 export const DEFAULT_APPLICATION_SETTINGS = {

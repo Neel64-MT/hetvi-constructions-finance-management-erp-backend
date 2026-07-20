@@ -2,6 +2,7 @@ import type { Bank } from '@prisma/client'
 import type { Request } from 'express'
 import { AuditAction } from '../enums/auditAction.enum.js'
 import { bankRepository } from '../repositories/bank.repository.js'
+import { bankEntryRepository } from '../repositories/bankEntry.repository.js'
 import { logMasterAudit } from '../shared/audit/auditMaster.js'
 import { ConflictError, NotFoundError } from '../shared/exceptions/AppError.js'
 import { paginatedResult } from '../shared/utils/index.js'
@@ -88,6 +89,14 @@ export class BankService {
     if (body.name && body.name.trim().toLowerCase() !== current.name.toLowerCase()) {
       const dup = await bankRepository.findByName(body.name.trim())
       if (dup && dup.id !== id) throw new ConflictError('A bank with this name already exists')
+    }
+    if (body.openingBalance !== undefined) {
+      const hasEntries = await bankEntryRepository.hasAnyForBank(id)
+      if (hasEntries) {
+        throw new ConflictError(
+          'Opening balance cannot be changed after transactions exist; use PATCH /banks/:id/opening-balance before first entry or adjustment entries',
+        )
+      }
     }
     const row = await bankRepository.update(id, {
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),

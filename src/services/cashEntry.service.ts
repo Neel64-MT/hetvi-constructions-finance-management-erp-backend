@@ -1,0 +1,232 @@
+import type { Request } from 'express'
+import type { Prisma } from '@prisma/client'
+import { prisma } from '../database/prisma.client.js'
+import { AuditAction } from '../enums/auditAction.enum.js'
+import {
+  cashEntryInclude,
+  cashEntryRepository,
+} from '../repositories/cashEntry.repository.js'
+import { logFinanceAudit } from '../shared/audit/auditFinance.js'
+import { ConflictError, NotFoundError } from '../shared/exceptions/AppError.js'
+import { mapCashEntry } from '../shared/finance/ledgerDto.js'
+import { parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
+import { cashOperationToEntry, DEFAULT_CAPEX } from '../shared/finance/operations.js'
+import { paginatedResult } from '../shared/utils/index.js'
+import type {
+  CreateCashEntryBody,
+  ListCashEntriesQuery,
+  UpdateCashEntryBody,
+} from '../validators/cashEntry.validator.js'
+import {
+  assertCashDebitAllowed,
+  getCurrentCashBalance,
+  lockCashSettings,
+  recalculateCashSnapshots,
+} from './finance/balance.service.js'
+import {
+  assertIdempotencyFree,
+  assertManualSource,
+  validateAgencyDistrict,
+  validateCategoryPair,
+} from './finance/financeValidation.service.js'
+
+function buildCashWhere(query: ListCashEntriesQuery): Prisma.CashEntryWhereInput {
+  const search = query.search?.trim()
+  return {
+    ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+    ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
+    ...(query.entryClass ? { entryClass: query.entryClass } : {}),
+    ...(query.flowType ? { flowType: query.flowType } : {}),
+    ...(query.entryType ? { entryType: query.entryType } : {}),
+    ...(query.fromDate || query.toDate
+      ? {
+          date: {
+            ...(query.fromDate ? { gte: parseDateOnly(query.fromDate) } : {}),
+            ...(query.toDate ? { lte: parseDateOnly(query.toDate) } : {}),
+          },
+        }
+      : {}),
+    ...(search
+      ? {
+          OR: [
+            { title: { contains: search, mode: 'insensitive' as const } },
+            { reference: { contains: search, mode: 'insensitive' as const } },
+          ],
+        }
+      : {}),
+  }
+}
+
+function getIdempotencyKey(req: Request): string | undefined {
+  const key = req.get('Idempotency-Key')?.trim()
+  return key || undefined
+}
+
+export class CashEntryService {
+  async list(query: ListCashEntriesQuery) {
+    if (query.export === 'csv') {
+      return { exportNotImplemented: true, message: 'CSV export is not implemented yet' }
+    }
+    const where = buildCashWhere(query)
+    const skip = (query.page - 1) * query.limit
+    const orderBy = { [query.sortBy]: query.sortOrder }
+    const [rows, total] = await cashEntryRepository.list(where, skip, query.limit, orderBy)
+    const summaryCurrent = await prisma.$transaction(async (tx) => getCurrentCashBalance(tx))
+    const result = paginatedResult(rows.map(mapCashEntry), query.page, query.limit, total)
+    return { ...result, summary: { currentBalance: round2(summaryCurrent) } }
+  }
+
+  async getById(id: string) {
+    const row = await cashEntryRepository.findById(id)
+    if (!row) throw new NotFoundError('Cash entry not found')
+    return mapCashEntry(row)
+  }
+
+  async create(body: CreateCashEntryBody, req: Request) {
+    const mapped = cashOperationToEntry(body.operation)
+    const entryType =
+      body.operation === 'adjustment' ? body.entryType! : mapped.entryType
+    await validateCategoryPair(body.categoryId, body.subCategoryId)
+    const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
+    const amount = round2(body.amount)
+    const createdById = req.user?.id
+    const idempotencyKey = getIdempotencyKey(req)
+
+    const row = await prisma.$transaction(async (tx) => {
+      await lockCashSettings(tx)
+      await assertIdempotencyFree(tx, 'cash', createdById, idempotencyKey)
+      if (entryType === 'debit') {
+        await assertCashDebitAllowed(tx, amount)
+      }
+      const created = await cashEntryRepository.create(
+        {
+          date: parseDateOnly(body.date),
+          title: body.title.trim(),
+          entryType,
+          amount,
+          entryClass: mapped.entryClass,
+          flowType: mapped.flowType,
+          category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
+          subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+          agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
+          district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
+          reference: body.reference?.trim() || null,
+          notes: body.notes?.trim() || null,
+          capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
+          source: 'manual',
+          attachmentKey: body.attachmentKey?.trim() || null,
+          idempotencyKey: idempotencyKey ?? null,
+          previousBalance: 0,
+          balanceAfter: 0,
+          createdBy: createdById ? { connect: { id: createdById } } : undefined,
+        },
+        tx,
+      )
+      await recalculateCashSnapshots(tx)
+      return tx.cashEntry.findUniqueOrThrow({
+        where: { id: created.id },
+        include: cashEntryInclude,
+      })
+    })
+
+    await logFinanceAudit(req, AuditAction.FINANCE_CREATE, 'cash_entry', row.id, {
+      operation: body.operation,
+      amount,
+    })
+    return mapCashEntry(row)
+  }
+
+  async update(id: string, body: UpdateCashEntryBody, req: Request) {
+    const current = await cashEntryRepository.findByIdRaw(id)
+    if (!current) throw new NotFoundError('Cash entry not found')
+    await assertManualSource(current.source)
+
+    const operation = body.operation ?? this.inferOperation(current)
+    const mapped = cashOperationToEntry(operation)
+    const entryType =
+      operation === 'adjustment'
+        ? (body.entryType ?? current.entryType)
+        : mapped.entryType
+    await validateCategoryPair(
+      body.categoryId !== undefined ? body.categoryId : current.categoryId,
+      body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
+    )
+    const geo = await validateAgencyDistrict(
+      body.agencyId !== undefined ? body.agencyId : current.agencyId,
+      body.districtId !== undefined ? body.districtId : current.districtId,
+    )
+    const amount = body.amount !== undefined ? round2(body.amount) : current.amount.toNumber()
+
+    const row = await prisma.$transaction(async (tx) => {
+      await lockCashSettings(tx)
+      if (entryType === 'debit') {
+        let balance = await getCurrentCashBalance(tx)
+        balance = round2(balance - signedAmount(current.entryType, current.amount.toNumber()))
+        if (amount > balance + 0.0001) {
+          throw new ConflictError('Insufficient cash balance', { balance, debitAmount: amount })
+        }
+      }
+      await cashEntryRepository.update(
+        id,
+        {
+          ...(body.date !== undefined ? { date: parseDateOnly(body.date) } : {}),
+          ...(body.title !== undefined ? { title: body.title.trim() } : {}),
+          entryType,
+          entryClass: mapped.entryClass,
+          flowType: mapped.flowType,
+          amount,
+          category: body.categoryId
+            ? { connect: { id: body.categoryId } }
+            : body.categoryId === null
+              ? { disconnect: true }
+              : undefined,
+          subCategory: body.subCategoryId
+            ? { connect: { id: body.subCategoryId } }
+            : body.subCategoryId === null
+              ? { disconnect: true }
+              : undefined,
+          agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
+          district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
+          ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
+          ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),
+          ...(body.capexOpex !== undefined ? { capexOpex: body.capexOpex } : {}),
+          ...(body.attachmentKey !== undefined
+            ? { attachmentKey: body.attachmentKey?.trim() || null }
+            : {}),
+        },
+        tx,
+      )
+      await recalculateCashSnapshots(tx)
+      return tx.cashEntry.findUniqueOrThrow({ where: { id }, include: cashEntryInclude })
+    })
+
+    await logFinanceAudit(req, AuditAction.FINANCE_UPDATE, 'cash_entry', id)
+    return mapCashEntry(row)
+  }
+
+  async remove(id: string, req: Request) {
+    const current = await cashEntryRepository.findByIdRaw(id)
+    if (!current) throw new NotFoundError('Cash entry not found')
+    await assertManualSource(current.source)
+
+    await prisma.$transaction(async (tx) => {
+      await lockCashSettings(tx)
+      await cashEntryRepository.softDelete(id, tx)
+      await recalculateCashSnapshots(tx)
+    })
+
+    await logFinanceAudit(req, AuditAction.FINANCE_DELETE, 'cash_entry', id)
+  }
+
+  private inferOperation(row: {
+    entryClass: string
+    flowType: string | null
+    entryType: string
+  }): 'income' | 'expense' | 'adjustment' {
+    if (row.entryClass === 'operating' && row.flowType === 'income') return 'income'
+    if (row.entryClass === 'operating' && row.flowType === 'expense') return 'expense'
+    return 'adjustment'
+  }
+}
+
+export const cashEntryService = new CashEntryService()

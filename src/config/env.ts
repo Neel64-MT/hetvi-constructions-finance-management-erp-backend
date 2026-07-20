@@ -72,6 +72,12 @@ const envSchema = z.object({
 
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(6).optional(),
+
+  CASH_DAY_CLOSE_CRON_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== '0' && v !== 'false'),
+  CASH_DAY_CLOSE_TZ: z.string().min(1).default('Asia/Kolkata'),
 })
 
 type RawEnv = z.infer<typeof envSchema>
@@ -171,6 +177,8 @@ function parseEnv(): Env {
     DATA_ENCRYPTION_KEY: data.DATA_ENCRYPTION_KEY,
     SEED_ADMIN_EMAIL: data.SEED_ADMIN_EMAIL,
     SEED_ADMIN_PASSWORD: data.SEED_ADMIN_PASSWORD,
+    CASH_DAY_CLOSE_CRON_ENABLED: data.CASH_DAY_CLOSE_CRON_ENABLED ?? true,
+    CASH_DAY_CLOSE_TZ: data.CASH_DAY_CLOSE_TZ,
     APP_PORT,
     DATABASE_URL,
   }
