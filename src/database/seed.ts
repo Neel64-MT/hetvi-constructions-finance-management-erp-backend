@@ -72,6 +72,18 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       module: 'bills',
       description: 'Create and update bills and settlements',
     },
+    {
+      code: PERMISSIONS.INVESTMENTS_READ,
+      name: 'Read investments',
+      module: 'investments',
+      description: 'View investors, investments, transactions, and investment reports',
+    },
+    {
+      code: PERMISSIONS.INVESTMENTS_WRITE,
+      name: 'Write investments',
+      module: 'investments',
+      description: 'Create and update investors, investments, and transactions',
+    },
   ]
 
   for (const p of permissions) {
@@ -123,6 +135,7 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     PERMISSIONS.MASTERS_READ,
     PERMISSIONS.FINANCE_READ,
     PERMISSIONS.BILLS_READ,
+    PERMISSIONS.INVESTMENTS_READ,
   ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>
     userPermCodes.includes(p.code as (typeof userPermCodes)[number]),

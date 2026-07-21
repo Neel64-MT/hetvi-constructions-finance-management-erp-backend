@@ -32,6 +32,7 @@ model User {
   cashEntriesCreated  CashEntry[]      @relation("CashEntryCreatedBy")
   financeTransfers    FinanceTransfer[]
   billsCreated        Bill[]           @relation("BillCreatedBy")
+  investmentsCreated  Investment[]     @relation("InvestmentCreatedBy")
 
   @@index([isActive], map: "users_is_active_idx")
   @@index([districtId], map: "users_district_id_idx")
@@ -252,9 +253,11 @@ model Bank {
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  bankEntries      BankEntry[]
-  financeTransfers FinanceTransfer[]
-  billSettlements  BillSettlement[]
+  bankEntries             BankEntry[]
+  financeTransfers        FinanceTransfer[]
+  billSettlements         BillSettlement[]
+  investments             Investment[]
+  investmentTransactions  InvestmentTransaction[]
 
   @@index([status], map: "banks_status_idx")
   @@map("banks")
@@ -295,6 +298,7 @@ enum EntrySource {
   bill
   loan
   transfer
+  investment
 
   @@map("entry_source")
 }
@@ -418,6 +422,7 @@ model BankEntry {
   capexOpex         CapexOpex?   @map("capex_opex")
   source            EntrySource  @default(manual)
   billId            String?      @map("bill_id") @db.Uuid
+  investmentId      String?      @map("investment_id") @db.Uuid
   transferId        String?      @map("transfer_id") @db.Uuid
   linkedCashEntryId String?      @unique @map("linked_cash_entry_id") @db.Uuid
   attachmentKey     String?      @map("attachment_key") @db.VarChar(512)
@@ -429,16 +434,18 @@ model BankEntry {
   createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  bank           Bank             @relation(fields: [bankId], references: [id], onDelete: Restrict)
-  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subCategory    SubCategory?     @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
-  agency         Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
-  district       District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
-  transfer       FinanceTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
-  bill           Bill?            @relation(fields: [billId], references: [id], onDelete: SetNull)
-  linkedCash     CashEntry?       @relation("BankCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
-  createdBy      User?            @relation("BankEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  billSettlement BillSettlement?  @relation("SettlementBankLink")
+  bank                  Bank                   @relation(fields: [bankId], references: [id], onDelete: Restrict)
+  category              Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subCategory           SubCategory?           @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  transfer              FinanceTransfer?       @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
+  investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
+  linkedCash            CashEntry?             @relation("BankCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
+  createdBy             User?                  @relation("BankEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  billSettlement        BillSettlement?        @relation("SettlementBankLink")
+  investmentTransaction InvestmentTransaction? @relation("InvTxBankLink")
 
   @@index([bankId, date, createdAt], map: "bank_entries_bank_date_created_idx")
   @@index([date], map: "bank_entries_date_idx")
@@ -449,6 +456,7 @@ model BankEntry {
   @@index([source], map: "bank_entries_source_idx")
   @@index([transferId], map: "bank_entries_transfer_id_idx")
   @@index([billId], map: "bank_entries_bill_id_idx")
+  @@index([investmentId], map: "bank_entries_investment_id_idx")
   @@index([deletedAt], map: "bank_entries_deleted_at_idx")
   @@map("bank_entries")
 }
@@ -470,6 +478,7 @@ model CashEntry {
   capexOpex         CapexOpex?   @map("capex_opex")
   source            EntrySource  @default(manual)
   billId            String?      @map("bill_id") @db.Uuid
+  investmentId      String?      @map("investment_id") @db.Uuid
   transferId        String?      @map("transfer_id") @db.Uuid
   linkedBankEntryId String?      @unique @map("linked_bank_entry_id") @db.Uuid
   attachmentKey     String?      @map("attachment_key") @db.VarChar(512)
@@ -481,15 +490,17 @@ model CashEntry {
   createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subCategory    SubCategory?     @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
-  agency         Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
-  district       District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
-  transfer       FinanceTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
-  bill           Bill?            @relation(fields: [billId], references: [id], onDelete: SetNull)
-  linkedBank     BankEntry?       @relation("BankCashLink")
-  createdBy      User?            @relation("CashEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  billSettlement BillSettlement?  @relation("SettlementCashLink")
+  category              Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subCategory           SubCategory?           @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  transfer              FinanceTransfer?       @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
+  investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
+  linkedBank            BankEntry?             @relation("BankCashLink")
+  createdBy             User?                  @relation("CashEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  billSettlement        BillSettlement?        @relation("SettlementCashLink")
+  investmentTransaction InvestmentTransaction? @relation("InvTxCashLink")
 
   @@index([date, createdAt], map: "cash_entries_date_created_idx")
   @@index([date], map: "cash_entries_date_idx")
@@ -498,6 +509,7 @@ model CashEntry {
   @@index([source], map: "cash_entries_source_idx")
   @@index([transferId], map: "cash_entries_transfer_id_idx")
   @@index([billId], map: "cash_entries_bill_id_idx")
+  @@index([investmentId], map: "cash_entries_investment_id_idx")
   @@index([deletedAt], map: "cash_entries_deleted_at_idx")
   @@map("cash_entries")
 }
@@ -520,6 +532,97 @@ model FinanceTransfer {
   @@index([bankId], map: "finance_transfers_bank_id_idx")
   @@index([date], map: "finance_transfers_date_idx")
   @@map("finance_transfers")
+}
+
+enum InvestmentStatus {
+  active
+  completed
+  profit_running
+
+  @@map("investment_status")
+}
+
+model Investor {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(255)
+  phone     String       @db.VarChar(32)
+  email     String?      @db.VarChar(255)
+  address   String?      @db.Text
+  status    EntityStatus @default(active)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  investments Investment[]
+
+  @@index([status], map: "investors_status_idx")
+  @@index([name], map: "investors_name_idx")
+  @@index([phone], map: "investors_phone_idx")
+  @@index([deletedAt], map: "investors_deleted_at_idx")
+  @@map("investors")
+}
+
+model Investment {
+  id                    String           @id @default(uuid()) @db.Uuid
+  investorId            String           @map("investor_id") @db.Uuid
+  investmentAmount      Decimal          @map("investment_amount") @db.Decimal(18, 2)
+  tentativeDealPercent  Decimal          @default(0) @map("tentative_deal_percent") @db.Decimal(8, 4)
+  givenAmount           Decimal          @default(0) @map("given_amount") @db.Decimal(18, 2)
+  pendingAmount         Decimal          @map("pending_amount") @db.Decimal(18, 2)
+  profitAmount          Decimal          @default(0) @map("profit_amount") @db.Decimal(18, 2)
+  profitPercent         Decimal          @default(0) @map("profit_percent") @db.Decimal(8, 4)
+  status                InvestmentStatus @default(active)
+  fundingMode           PaymentMode      @map("funding_mode")
+  bankId                String?          @map("bank_id") @db.Uuid
+  notes                 String?          @db.Text
+  date                  DateTime         @db.Date
+  endDate               DateTime?        @map("end_date") @db.Date
+  deletedAt             DateTime?        @map("deleted_at") @db.Timestamptz(6)
+  createdById           String?          @map("created_by_id") @db.Uuid
+  createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  investor     Investor                 @relation(fields: [investorId], references: [id], onDelete: Restrict)
+  bank         Bank?                    @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  createdBy    User?                    @relation("InvestmentCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  transactions InvestmentTransaction[]
+  bankEntries  BankEntry[]
+  cashEntries  CashEntry[]
+
+  @@index([investorId], map: "investments_investor_id_idx")
+  @@index([status], map: "investments_status_idx")
+  @@index([date], map: "investments_date_idx")
+  @@index([deletedAt], map: "investments_deleted_at_idx")
+  @@map("investments")
+}
+
+model InvestmentTransaction {
+  id                    String      @id @default(uuid()) @db.Uuid
+  investmentId          String      @map("investment_id") @db.Uuid
+  date                  DateTime    @db.Date
+  amount                Decimal     @db.Decimal(18, 2)
+  paymentMode           PaymentMode @map("payment_mode")
+  bankId                String?     @map("bank_id") @db.Uuid
+  referenceNumber       String?     @map("reference_number") @db.VarChar(128)
+  remarks               String?     @db.Text
+  runningGivenAmount    Decimal     @default(0) @map("running_given_amount") @db.Decimal(18, 2)
+  runningPendingAmount  Decimal     @default(0) @map("running_pending_amount") @db.Decimal(18, 2)
+  runningProfitAmount   Decimal     @default(0) @map("running_profit_amount") @db.Decimal(18, 2)
+  linkedCashEntryId     String?     @unique @map("linked_cash_entry_id") @db.Uuid
+  linkedBankEntryId     String?     @unique @map("linked_bank_entry_id") @db.Uuid
+  deletedAt             DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  investment      Investment @relation(fields: [investmentId], references: [id], onDelete: Restrict)
+  bank            Bank?      @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  linkedCashEntry CashEntry? @relation("InvTxCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
+  linkedBankEntry BankEntry? @relation("InvTxBankLink", fields: [linkedBankEntryId], references: [id], onDelete: SetNull)
+
+  @@index([investmentId], map: "investment_transactions_investment_id_idx")
+  @@index([date], map: "investment_transactions_date_idx")
+  @@index([deletedAt], map: "investment_transactions_deleted_at_idx")
+  @@map("investment_transactions")
 }
 
 /** End-of-day cash close history (Manage Cash day roll-forward). */
