@@ -16,4 +16,10 @@ export enum AuditAction {
   FINANCE_TRANSFER = 'finance.transfer',
   FINANCE_OPENING_BALANCE = 'finance.opening_balance',
   FINANCE_CASH_DAY_CLOSE = 'finance.cash_day_close',
+  BILLS_CREATE = 'bills.create',
+  BILLS_UPDATE = 'bills.update',
+  BILLS_DELETE = 'bills.delete',
+  BILLS_SETTLEMENT_CREATE = 'bills.settlement_create',
+  BILLS_SETTLEMENT_UPDATE = 'bills.settlement_update',
+  BILLS_SETTLEMENT_DELETE = 'bills.settlement_delete',
 }

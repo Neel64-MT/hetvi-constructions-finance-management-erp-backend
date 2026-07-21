@@ -31,6 +31,7 @@ model User {
   bankEntriesCreated  BankEntry[]      @relation("BankEntryCreatedBy")
   cashEntriesCreated  CashEntry[]      @relation("CashEntryCreatedBy")
   financeTransfers    FinanceTransfer[]
+  billsCreated        Bill[]           @relation("BillCreatedBy")
 
   @@index([isActive], map: "users_is_active_idx")
   @@index([districtId], map: "users_district_id_idx")
@@ -174,6 +175,7 @@ model District {
   users       User[]
   bankEntries BankEntry[]
   cashEntries CashEntry[]
+  bills       Bill[]
 
   @@index([status], map: "districts_status_idx")
   @@index([name], map: "districts_name_idx")
@@ -193,6 +195,7 @@ model Agency {
   users       User[]
   bankEntries BankEntry[]
   cashEntries CashEntry[]
+  bills       Bill[]
 
   @@index([districtId], map: "agencies_district_id_idx")
   @@index([status], map: "agencies_status_idx")
@@ -251,6 +254,7 @@ model Bank {
 
   bankEntries      BankEntry[]
   financeTransfers FinanceTransfer[]
+  billSettlements  BillSettlement[]
 
   @@index([status], map: "banks_status_idx")
   @@map("banks")
@@ -303,6 +307,99 @@ enum CapexOpex {
   @@map("capex_opex")
 }
 
+enum BillDirection {
+  inward
+  outward
+
+  @@map("bill_direction")
+}
+
+enum BillKind {
+  purchase
+  service
+
+  @@map("bill_kind")
+}
+
+enum BillStatus {
+  open
+  partial
+  closed
+
+  @@map("bill_status")
+}
+
+model Bill {
+  id                 String        @id @default(uuid()) @db.Uuid
+  direction          BillDirection @default(inward)
+  date               DateTime      @db.Date
+  billNumber         String        @map("bill_number") @db.VarChar(128)
+  reference          String?       @db.VarChar(128)
+  agencyId           String?       @map("agency_id") @db.Uuid
+  districtId         String?       @map("district_id") @db.Uuid
+  siteName           String?       @map("site_name") @db.VarChar(255)
+  itemName           String?       @map("item_name") @db.VarChar(255)
+  netAmount          Decimal       @map("net_amount") @db.Decimal(18, 2)
+  gstPercent         Decimal       @default(0) @map("gst_percent") @db.Decimal(8, 4)
+  gstAmount          Decimal       @map("gst_amount") @db.Decimal(18, 2)
+  totalAmount        Decimal       @map("total_amount") @db.Decimal(18, 2)
+  commissionPercent  Decimal       @default(0) @map("commission_percent") @db.Decimal(8, 4)
+  commissionAmount   Decimal       @map("commission_amount") @db.Decimal(18, 2)
+  tdsPercent         Decimal       @default(0) @map("tds_percent") @db.Decimal(8, 4)
+  tdsAmount          Decimal       @map("tds_amount") @db.Decimal(18, 2)
+  billKind           BillKind      @map("bill_kind")
+  initialDueAmount   Decimal       @map("initial_due_amount") @db.Decimal(18, 2)
+  remainingAmount    Decimal       @map("remaining_amount") @db.Decimal(18, 2)
+  status             BillStatus    @default(open)
+  notes              String?       @db.Text
+  deletedAt          DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  createdById        String?       @map("created_by_id") @db.Uuid
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  agency      Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  district    District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  createdBy   User?            @relation("BillCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  settlements BillSettlement[]
+  bankEntries BankEntry[]
+  cashEntries CashEntry[]
+
+  @@index([direction], map: "bills_direction_idx")
+  @@index([status], map: "bills_status_idx")
+  @@index([date], map: "bills_date_idx")
+  @@index([agencyId], map: "bills_agency_id_idx")
+  @@index([districtId], map: "bills_district_id_idx")
+  @@index([deletedAt], map: "bills_deleted_at_idx")
+  @@index([billNumber], map: "bills_bill_number_idx")
+  @@map("bills")
+}
+
+model BillSettlement {
+  id                String      @id @default(uuid()) @db.Uuid
+  billId            String      @map("bill_id") @db.Uuid
+  date              DateTime    @db.Date
+  title             String      @default("") @db.VarChar(512)
+  amount            Decimal     @db.Decimal(18, 2)
+  mode              PaymentMode
+  bankId            String?     @map("bank_id") @db.Uuid
+  notes             String?     @db.Text
+  linkedCashEntryId String?     @unique @map("linked_cash_entry_id") @db.Uuid
+  linkedBankEntryId String?     @unique @map("linked_bank_entry_id") @db.Uuid
+  deletedAt         DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  bill            Bill       @relation(fields: [billId], references: [id], onDelete: Restrict)
+  bank            Bank?      @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  linkedCashEntry CashEntry? @relation("SettlementCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
+  linkedBankEntry BankEntry? @relation("SettlementBankLink", fields: [linkedBankEntryId], references: [id], onDelete: SetNull)
+
+  @@index([billId], map: "bill_settlements_bill_id_idx")
+  @@index([date], map: "bill_settlements_date_idx")
+  @@index([deletedAt], map: "bill_settlements_deleted_at_idx")
+  @@map("bill_settlements")
+}
+
 model BankEntry {
   id                String       @id @default(uuid()) @db.Uuid
   date              DateTime     @db.Date
@@ -332,14 +429,16 @@ model BankEntry {
   createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  bank        Bank             @relation(fields: [bankId], references: [id], onDelete: Restrict)
-  category    Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subCategory SubCategory?     @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
-  agency      Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
-  district    District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
-  transfer    FinanceTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
-  linkedCash  CashEntry?       @relation("BankCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
-  createdBy   User?            @relation("BankEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  bank           Bank             @relation(fields: [bankId], references: [id], onDelete: Restrict)
+  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subCategory    SubCategory?     @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  agency         Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  district       District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  transfer       FinanceTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  bill           Bill?            @relation(fields: [billId], references: [id], onDelete: SetNull)
+  linkedCash     CashEntry?       @relation("BankCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
+  createdBy      User?            @relation("BankEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  billSettlement BillSettlement?  @relation("SettlementBankLink")
 
   @@index([bankId, date, createdAt], map: "bank_entries_bank_date_created_idx")
   @@index([date], map: "bank_entries_date_idx")
@@ -349,6 +448,7 @@ model BankEntry {
   @@index([districtId], map: "bank_entries_district_id_idx")
   @@index([source], map: "bank_entries_source_idx")
   @@index([transferId], map: "bank_entries_transfer_id_idx")
+  @@index([billId], map: "bank_entries_bill_id_idx")
   @@index([deletedAt], map: "bank_entries_deleted_at_idx")
   @@map("bank_entries")
 }
@@ -381,13 +481,15 @@ model CashEntry {
   createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  category    Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subCategory SubCategory?     @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
-  agency      Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
-  district    District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
-  transfer    FinanceTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
-  linkedBank  BankEntry?       @relation("BankCashLink")
-  createdBy   User?            @relation("CashEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  category       Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subCategory    SubCategory?     @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  agency         Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  district       District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  transfer       FinanceTransfer? @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  bill           Bill?            @relation(fields: [billId], references: [id], onDelete: SetNull)
+  linkedBank     BankEntry?       @relation("BankCashLink")
+  createdBy      User?            @relation("CashEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  billSettlement BillSettlement?  @relation("SettlementCashLink")
 
   @@index([date, createdAt], map: "cash_entries_date_created_idx")
   @@index([date], map: "cash_entries_date_idx")
@@ -395,6 +497,7 @@ model CashEntry {
   @@index([categoryId], map: "cash_entries_category_id_idx")
   @@index([source], map: "cash_entries_source_idx")
   @@index([transferId], map: "cash_entries_transfer_id_idx")
+  @@index([billId], map: "cash_entries_bill_id_idx")
   @@index([deletedAt], map: "cash_entries_deleted_at_idx")
   @@map("cash_entries")
 }

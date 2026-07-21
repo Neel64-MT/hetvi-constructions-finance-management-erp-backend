@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express'
+import type { NextFunction, Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import { logger } from '../config/logger.js'
 import { ERROR_CODES } from '../constants/errorCodes.js'
@@ -17,7 +17,13 @@ export function notFoundHandler(req: Request, res: Response): void {
   )
 }
 
-export function errorHandler(err: unknown, req: Request, res: Response): void {
+/** Must accept 4 args so Express registers this as error middleware. */
+export function errorHandler(
+  err: unknown,
+  req: Request,
+  res: Response,
+  _next: NextFunction,
+): void {
   const requestId = getRequestId(req)
 
   if (err instanceof AppError) {
