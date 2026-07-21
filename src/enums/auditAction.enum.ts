@@ -33,4 +33,11 @@ export enum AuditAction {
   INVESTMENTS_TRANSACTION_DELETE = 'investments.transaction_delete',
   INVESTMENTS_PROFIT_UPDATED = 'investments.profit_updated',
   INVESTMENTS_CLOSED = 'investments.closed',
+  LOANS_CREATE = 'loans.create',
+  LOANS_UPDATE = 'loans.update',
+  LOANS_DELETE = 'loans.delete',
+  LOANS_CLOSED = 'loans.closed',
+  LOANS_REPAYMENT_CREATE = 'loans.repayment_create',
+  LOANS_REPAYMENT_UPDATE = 'loans.repayment_update',
+  LOANS_REPAYMENT_DELETE = 'loans.repayment_delete',
 }

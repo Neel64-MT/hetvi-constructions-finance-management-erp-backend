@@ -20,6 +20,8 @@ export const PERMISSIONS = {
   BILLS_WRITE: 'bills:write',
   INVESTMENTS_READ: 'investments:read',
   INVESTMENTS_WRITE: 'investments:write',
+  LOANS_READ: 'loans:read',
+  LOANS_WRITE: 'loans:write',
 } as const
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]

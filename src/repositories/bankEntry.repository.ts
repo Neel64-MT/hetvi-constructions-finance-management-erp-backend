@@ -54,7 +54,10 @@ export class BankEntryRepository {
       .then((r) => r != null)
   }
 
-  create(data: Prisma.BankEntryCreateInput, tx?: Prisma.TransactionClient): Promise<BankEntry> {
+  create(
+    data: Prisma.BankEntryCreateInput | Prisma.BankEntryUncheckedCreateInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<BankEntry> {
     const client = tx ?? prisma
     return client.bankEntry.create({ data })
   }

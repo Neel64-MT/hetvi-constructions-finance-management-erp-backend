@@ -53,7 +53,10 @@ export class CashEntryRepository {
       .then((r) => r != null)
   }
 
-  create(data: Prisma.CashEntryCreateInput, tx?: Prisma.TransactionClient): Promise<CashEntry> {
+  create(
+    data: Prisma.CashEntryCreateInput | Prisma.CashEntryUncheckedCreateInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<CashEntry> {
     const client = tx ?? prisma
     return client.cashEntry.create({ data })
   }

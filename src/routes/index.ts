@@ -22,6 +22,7 @@ import {
 import billsRoutes from '../modules/bills/bills.routes.js'
 import investorsRoutes from '../modules/investors/investors.routes.js'
 import investmentsRoutes from '../modules/investments/investments.routes.js'
+import loansRoutes from '../modules/loans/loans.routes.js'
 
 const router = Router()
 
@@ -46,5 +47,6 @@ router.use('/finance/cash-daily-balances', cashDailyBalancesRouter)
 router.use('/bills', billsRoutes)
 router.use('/investors', investorsRoutes)
 router.use('/investments', investmentsRoutes)
+router.use('/loans', loansRoutes)
 
 export default router

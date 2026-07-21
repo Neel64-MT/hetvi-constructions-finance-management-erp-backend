@@ -33,6 +33,7 @@ model User {
   financeTransfers    FinanceTransfer[]
   billsCreated        Bill[]           @relation("BillCreatedBy")
   investmentsCreated  Investment[]     @relation("InvestmentCreatedBy")
+  loansCreated        Loan[]           @relation("LoanCreatedBy")
 
   @@index([isActive], map: "users_is_active_idx")
   @@index([districtId], map: "users_district_id_idx")
@@ -197,6 +198,7 @@ model Agency {
   bankEntries BankEntry[]
   cashEntries CashEntry[]
   bills       Bill[]
+  loans       Loan[]
 
   @@index([districtId], map: "agencies_district_id_idx")
   @@index([status], map: "agencies_status_idx")
@@ -258,6 +260,9 @@ model Bank {
   billSettlements         BillSettlement[]
   investments             Investment[]
   investmentTransactions  InvestmentTransaction[]
+  loansAsLender           Loan[]                  @relation("LoanLenderBank")
+  loansAsFunding          Loan[]                  @relation("LoanFundingBank")
+  loanRepayments          LoanRepayment[]
 
   @@index([status], map: "banks_status_idx")
   @@map("banks")
@@ -423,6 +428,7 @@ model BankEntry {
   source            EntrySource  @default(manual)
   billId            String?      @map("bill_id") @db.Uuid
   investmentId      String?      @map("investment_id") @db.Uuid
+  loanId            String?      @map("loan_id") @db.Uuid
   transferId        String?      @map("transfer_id") @db.Uuid
   linkedCashEntryId String?      @unique @map("linked_cash_entry_id") @db.Uuid
   attachmentKey     String?      @map("attachment_key") @db.VarChar(512)
@@ -442,10 +448,13 @@ model BankEntry {
   transfer              FinanceTransfer?       @relation(fields: [transferId], references: [id], onDelete: SetNull)
   bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
   investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
+  loan                  Loan?                  @relation(fields: [loanId], references: [id], onDelete: SetNull)
   linkedCash            CashEntry?             @relation("BankCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
   createdBy             User?                  @relation("BankEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   billSettlement        BillSettlement?        @relation("SettlementBankLink")
   investmentTransaction InvestmentTransaction? @relation("InvTxBankLink")
+  loanDisbursement      Loan?                  @relation("LoanDisbursementBank")
+  loanRepayment         LoanRepayment?         @relation("LoanRepayBankLink")
 
   @@index([bankId, date, createdAt], map: "bank_entries_bank_date_created_idx")
   @@index([date], map: "bank_entries_date_idx")
@@ -457,6 +466,7 @@ model BankEntry {
   @@index([transferId], map: "bank_entries_transfer_id_idx")
   @@index([billId], map: "bank_entries_bill_id_idx")
   @@index([investmentId], map: "bank_entries_investment_id_idx")
+  @@index([loanId], map: "bank_entries_loan_id_idx")
   @@index([deletedAt], map: "bank_entries_deleted_at_idx")
   @@map("bank_entries")
 }
@@ -479,6 +489,7 @@ model CashEntry {
   source            EntrySource  @default(manual)
   billId            String?      @map("bill_id") @db.Uuid
   investmentId      String?      @map("investment_id") @db.Uuid
+  loanId            String?      @map("loan_id") @db.Uuid
   transferId        String?      @map("transfer_id") @db.Uuid
   linkedBankEntryId String?      @unique @map("linked_bank_entry_id") @db.Uuid
   attachmentKey     String?      @map("attachment_key") @db.VarChar(512)
@@ -497,10 +508,13 @@ model CashEntry {
   transfer              FinanceTransfer?       @relation(fields: [transferId], references: [id], onDelete: SetNull)
   bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
   investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
+  loan                  Loan?                  @relation(fields: [loanId], references: [id], onDelete: SetNull)
   linkedBank            BankEntry?             @relation("BankCashLink")
   createdBy             User?                  @relation("CashEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   billSettlement        BillSettlement?        @relation("SettlementCashLink")
   investmentTransaction InvestmentTransaction? @relation("InvTxCashLink")
+  loanDisbursement      Loan?                  @relation("LoanDisbursementCash")
+  loanRepayment         LoanRepayment?         @relation("LoanRepayCashLink")
 
   @@index([date, createdAt], map: "cash_entries_date_created_idx")
   @@index([date], map: "cash_entries_date_idx")
@@ -510,6 +524,7 @@ model CashEntry {
   @@index([transferId], map: "cash_entries_transfer_id_idx")
   @@index([billId], map: "cash_entries_bill_id_idx")
   @@index([investmentId], map: "cash_entries_investment_id_idx")
+  @@index([loanId], map: "cash_entries_loan_id_idx")
   @@index([deletedAt], map: "cash_entries_deleted_at_idx")
   @@map("cash_entries")
 }
@@ -638,4 +653,126 @@ model CashDailyBalance {
 
   @@index([date(sort: Desc)], map: "cash_daily_balances_date_idx")
   @@map("cash_daily_balances")
+}
+
+enum LoanType {
+  taken
+  given
+
+  @@map("loan_type")
+}
+
+enum LoanPartyType {
+  bank
+  individual
+  company
+
+  @@map("loan_party_type")
+}
+
+enum InterestType {
+  none
+  simple
+  compound
+
+  @@map("interest_type")
+}
+
+enum EmiFrequency {
+  none
+  monthly
+  quarterly
+  yearly
+
+  @@map("emi_frequency")
+}
+
+enum LoanStatus {
+  active
+  closed
+  cancelled
+
+  @@map("loan_status")
+}
+
+model Loan {
+  id                    String        @id @default(uuid()) @db.Uuid
+  loanType              LoanType      @map("loan_type")
+  partyType             LoanPartyType @map("party_type")
+  lenderBankId          String?       @map("lender_bank_id") @db.Uuid
+  agencyId              String?       @map("agency_id") @db.Uuid
+  title                 String        @db.VarChar(512)
+  principalAmount       Decimal       @map("principal_amount") @db.Decimal(18, 2)
+  interestType          InterestType  @default(none) @map("interest_type")
+  interestRate          Decimal       @default(0) @map("interest_rate") @db.Decimal(8, 4)
+  loanDate              DateTime      @map("loan_date") @db.Date
+  dueDate               DateTime?     @map("due_date") @db.Date
+  emiFrequency          EmiFrequency  @default(none) @map("emi_frequency")
+  status                LoanStatus    @default(active)
+  referenceNumber       String?       @map("reference_number") @db.VarChar(128)
+  notes                 String?       @db.Text
+  fundingMode           PaymentMode   @map("funding_mode")
+  fundingBankId         String?       @map("funding_bank_id") @db.Uuid
+  totalPrincipalPaid    Decimal       @default(0) @map("total_principal_paid") @db.Decimal(18, 2)
+  totalInterestPaid     Decimal       @default(0) @map("total_interest_paid") @db.Decimal(18, 2)
+  outstandingPrincipal  Decimal       @map("outstanding_principal") @db.Decimal(18, 2)
+  outstandingInterest   Decimal       @default(0) @map("outstanding_interest") @db.Decimal(18, 2)
+  totalOutstanding      Decimal       @map("total_outstanding") @db.Decimal(18, 2)
+  linkedCashEntryId     String?       @unique @map("linked_cash_entry_id") @db.Uuid
+  linkedBankEntryId     String?       @unique @map("linked_bank_entry_id") @db.Uuid
+  deletedAt             DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  createdById           String?       @map("created_by_id") @db.Uuid
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  lenderBank          Bank?           @relation("LoanLenderBank", fields: [lenderBankId], references: [id], onDelete: SetNull)
+  agency              Agency?         @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+  fundingBank         Bank?           @relation("LoanFundingBank", fields: [fundingBankId], references: [id], onDelete: SetNull)
+  createdBy           User?           @relation("LoanCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  linkedCashEntry     CashEntry?      @relation("LoanDisbursementCash", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
+  linkedBankEntry     BankEntry?      @relation("LoanDisbursementBank", fields: [linkedBankEntryId], references: [id], onDelete: SetNull)
+  repayments          LoanRepayment[]
+  bankEntries         BankEntry[]
+  cashEntries         CashEntry[]
+
+  @@index([loanType], map: "loans_loan_type_idx")
+  @@index([partyType], map: "loans_party_type_idx")
+  @@index([status], map: "loans_status_idx")
+  @@index([loanDate], map: "loans_loan_date_idx")
+  @@index([agencyId], map: "loans_agency_id_idx")
+  @@index([lenderBankId], map: "loans_lender_bank_id_idx")
+  @@index([referenceNumber], map: "loans_reference_number_idx")
+  @@index([deletedAt], map: "loans_deleted_at_idx")
+  @@map("loans")
+}
+
+model LoanRepayment {
+  id                           String      @id @default(uuid()) @db.Uuid
+  loanId                       String      @map("loan_id") @db.Uuid
+  repaymentDate                DateTime    @map("repayment_date") @db.Date
+  paidAmount                   Decimal     @map("paid_amount") @db.Decimal(18, 2)
+  principalPaid                Decimal     @map("principal_paid") @db.Decimal(18, 2)
+  interestPaid                 Decimal     @map("interest_paid") @db.Decimal(18, 2)
+  paymentMode                  PaymentMode @map("payment_mode")
+  bankId                       String?     @map("bank_id") @db.Uuid
+  referenceNumber              String?     @map("reference_number") @db.VarChar(128)
+  remarks                      String?     @db.Text
+  runningOutstandingPrincipal  Decimal     @default(0) @map("running_outstanding_principal") @db.Decimal(18, 2)
+  runningOutstandingInterest   Decimal     @default(0) @map("running_outstanding_interest") @db.Decimal(18, 2)
+  runningTotalOutstanding      Decimal     @default(0) @map("running_total_outstanding") @db.Decimal(18, 2)
+  linkedCashEntryId            String?     @unique @map("linked_cash_entry_id") @db.Uuid
+  linkedBankEntryId            String?     @unique @map("linked_bank_entry_id") @db.Uuid
+  deletedAt                    DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  createdAt                    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  loan            Loan       @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  bank            Bank?      @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  linkedCashEntry CashEntry? @relation("LoanRepayCashLink", fields: [linkedCashEntryId], references: [id], onDelete: SetNull)
+  linkedBankEntry BankEntry? @relation("LoanRepayBankLink", fields: [linkedBankEntryId], references: [id], onDelete: SetNull)
+
+  @@index([loanId], map: "loan_repayments_loan_id_idx")
+  @@index([repaymentDate], map: "loan_repayments_repayment_date_idx")
+  @@index([deletedAt], map: "loan_repayments_deleted_at_idx")
+  @@map("loan_repayments")
 }

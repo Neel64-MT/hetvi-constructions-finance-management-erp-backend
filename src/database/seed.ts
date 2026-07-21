@@ -84,6 +84,18 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       module: 'investments',
       description: 'Create and update investors, investments, and transactions',
     },
+    {
+      code: PERMISSIONS.LOANS_READ,
+      name: 'Read loans',
+      module: 'loans',
+      description: 'View loans and repayments',
+    },
+    {
+      code: PERMISSIONS.LOANS_WRITE,
+      name: 'Write loans',
+      module: 'loans',
+      description: 'Create and update loans and repayments',
+    },
   ]
 
   for (const p of permissions) {
@@ -129,13 +141,15 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     })
   }
 
-  // User role gets read-only ERP access
+  // User role gets read-only ERP access (loans: write enabled for Phase 7)
   const userPermCodes = [
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.MASTERS_READ,
     PERMISSIONS.FINANCE_READ,
     PERMISSIONS.BILLS_READ,
     PERMISSIONS.INVESTMENTS_READ,
+    PERMISSIONS.LOANS_READ,
+    PERMISSIONS.LOANS_WRITE,
   ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>
     userPermCodes.includes(p.code as (typeof userPermCodes)[number]),
