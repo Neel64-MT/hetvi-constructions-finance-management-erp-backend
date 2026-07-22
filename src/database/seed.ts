@@ -96,6 +96,12 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       module: 'loans',
       description: 'Create and update loans and repayments',
     },
+    {
+      code: PERMISSIONS.DASHBOARD_READ,
+      name: 'Read dashboard',
+      module: 'dashboard',
+      description: 'View dashboard KPI summary',
+    },
   ]
 
   for (const p of permissions) {
@@ -150,6 +156,7 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     PERMISSIONS.INVESTMENTS_READ,
     PERMISSIONS.LOANS_READ,
     PERMISSIONS.LOANS_WRITE,
+    PERMISSIONS.DASHBOARD_READ,
   ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>
     userPermCodes.includes(p.code as (typeof userPermCodes)[number]),
