@@ -1,13 +1,15 @@
 import { Router } from 'express'
 import { getDashboardSummary } from '../../controllers/dashboard.controller.js'
 import { authenticate } from '../../middleware/authenticate.middleware.js'
+import { requirePermissions } from '../../middleware/authorize.middleware.js'
 import { validate } from '../../middleware/validate.middleware.js'
+import { PERMISSIONS } from '../../constants/permissions.js'
 import { dashboardSummaryQuerySchema } from '../../validators/dashboard.validator.js'
 
 const router = Router()
 
-// Temporary: any authenticated role. Role/permission matrix TBD later.
 router.use(authenticate)
+router.use(requirePermissions(PERMISSIONS.DASHBOARD_READ))
 
 router.get(
   '/summary',

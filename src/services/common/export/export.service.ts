@@ -39,11 +39,20 @@ function cellValue(row: Record<string, unknown>, key: string): string {
   return String(value)
 }
 
-function escapeCsv(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
+function neutralizeCsvFormula(value: string): string {
+  if (/^[=+\-@\t\r]/.test(value)) {
+    return `'${value}`
   }
   return value
+}
+
+/** Exported for unit tests — formula injection defense. */
+export function escapeCsv(value: string): string {
+  const safe = neutralizeCsvFormula(value)
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`
+  }
+  return safe
 }
 
 function defaultFilename(format: ExportFormat, base?: string): string {

@@ -62,11 +62,26 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(200),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  AUTH_LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  AUTH_RESET_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
+  EXPORT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  IMPORT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+
+  LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
+  LOGIN_LOCKOUT_MS: z.coerce.number().int().positive().default(900_000),
+  LOGIN_FAILURE_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
+
+  /** Public signup — defaults: true in development, false in staging/production when unset. */
+  AUTH_SIGNUP_ENABLED: z.string().optional(),
+  ALLOW_DEV_RESET_TOKEN: boolFromEnv(false),
 
   JSON_BODY_LIMIT: z.string().default('1mb'),
 
   UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10_485_760),
   UPLOAD_DIR: z.string().default('uploads'),
+  IMPORT_MAX_ROWS: z.coerce.number().int().positive().default(5_000),
+  VIRUS_SCAN_ENABLED: boolFromEnv(false),
 
   EMAIL_ENABLED: boolFromEnv(false),
   SMTP_HOST: z.string().optional(),
@@ -85,7 +100,7 @@ const envSchema = z.object({
   METRICS_ENABLED: boolFromEnv(true),
 
   SEED_ADMIN_EMAIL: z.string().email().optional(),
-  SEED_ADMIN_PASSWORD: z.string().min(6).optional(),
+  SEED_ADMIN_PASSWORD: z.string().min(8).optional(),
 
   CASH_DAY_CLOSE_CRON_ENABLED: z
     .string()
@@ -98,13 +113,22 @@ type RawEnv = z.infer<typeof envSchema>
 
 export type Env = Omit<
   RawEnv,
-  'PORT' | 'APP_PORT' | 'DATABASE_URL' | 'DB_HOST' | 'DB_PORT' | 'DB_USERNAME' | 'DB_PASSWORD' | 'DB_DATABASE'
+  | 'PORT'
+  | 'APP_PORT'
+  | 'DATABASE_URL'
+  | 'DB_HOST'
+  | 'DB_PORT'
+  | 'DB_USERNAME'
+  | 'DB_PASSWORD'
+  | 'DB_DATABASE'
+  | 'AUTH_SIGNUP_ENABLED'
 > & {
   APP_PORT: number
   DATABASE_URL: string
   DB_POOL_MIN?: number
   DB_POOL_MAX?: number
   REDIS_URL?: string
+  AUTH_SIGNUP_ENABLED: boolean
 }
 
 function resolveDatabaseUrl(data: RawEnv): string {
@@ -166,6 +190,12 @@ function parseEnv(): Env {
     process.exit(1)
   }
 
+  const signupRaw = data.AUTH_SIGNUP_ENABLED
+  const AUTH_SIGNUP_ENABLED =
+    signupRaw === undefined
+      ? !secureTier
+      : signupRaw === '1' || signupRaw === 'true'
+
   return {
     NODE_ENV: data.NODE_ENV,
     APP_ENV: data.APP_ENV,
@@ -192,9 +222,21 @@ function parseEnv(): Env {
     RATE_LIMIT_WINDOW_MS: data.RATE_LIMIT_WINDOW_MS,
     RATE_LIMIT_MAX: data.RATE_LIMIT_MAX,
     AUTH_RATE_LIMIT_MAX: data.AUTH_RATE_LIMIT_MAX,
+    AUTH_LOGIN_RATE_LIMIT_MAX: data.AUTH_LOGIN_RATE_LIMIT_MAX,
+    AUTH_RESET_RATE_LIMIT_MAX: data.AUTH_RESET_RATE_LIMIT_MAX,
+    UPLOAD_RATE_LIMIT_MAX: data.UPLOAD_RATE_LIMIT_MAX,
+    EXPORT_RATE_LIMIT_MAX: data.EXPORT_RATE_LIMIT_MAX,
+    IMPORT_RATE_LIMIT_MAX: data.IMPORT_RATE_LIMIT_MAX,
+    LOGIN_MAX_FAILURES: data.LOGIN_MAX_FAILURES,
+    LOGIN_LOCKOUT_MS: data.LOGIN_LOCKOUT_MS,
+    LOGIN_FAILURE_WINDOW_MS: data.LOGIN_FAILURE_WINDOW_MS,
+    AUTH_SIGNUP_ENABLED,
+    ALLOW_DEV_RESET_TOKEN: data.ALLOW_DEV_RESET_TOKEN,
     JSON_BODY_LIMIT: data.JSON_BODY_LIMIT,
     UPLOAD_MAX_BYTES: data.UPLOAD_MAX_BYTES,
     UPLOAD_DIR: data.UPLOAD_DIR,
+    IMPORT_MAX_ROWS: data.IMPORT_MAX_ROWS,
+    VIRUS_SCAN_ENABLED: data.VIRUS_SCAN_ENABLED,
     EMAIL_ENABLED: data.EMAIL_ENABLED,
     SMTP_HOST: data.SMTP_HOST,
     SMTP_PORT: data.SMTP_PORT,

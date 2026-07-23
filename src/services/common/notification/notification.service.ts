@@ -14,7 +14,23 @@ import { channelAdapters } from './channels.js'
 export function renderTemplate(template: string, data: Record<string, unknown>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_match, key: string) => {
     const value = data[key]
-    return value == null ? '' : String(value)
+    if (value == null) return ''
+    return String(value).replace(/[<>&"']/g, (ch) => {
+      switch (ch) {
+        case '<':
+          return '&lt;'
+        case '>':
+          return '&gt;'
+        case '&':
+          return '&amp;'
+        case '"':
+          return '&quot;'
+        case "'":
+          return '&#39;'
+        default:
+          return ch
+      }
+    })
   })
 }
 

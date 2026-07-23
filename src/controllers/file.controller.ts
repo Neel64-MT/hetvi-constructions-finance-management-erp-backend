@@ -28,10 +28,19 @@ export const getFileMeta = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, data, 'OK', HTTP_STATUS.OK, String(getRequestId(req)))
 })
 
+function contentDisposition(filename: string): string {
+  const ascii = filename
+    .replace(/[^\x20-\x7E]/g, '_')
+    .replace(/["\\]/g, '_')
+    .replace(/[\r\n]/g, '')
+  const encoded = encodeURIComponent(filename).replace(/['()]/g, escape)
+  return `attachment; filename="${ascii || 'download'}"; filename*=UTF-8''${encoded}`
+}
+
 export const downloadFile = asyncHandler(async (req: Request, res: Response) => {
   const { file, stream } = await fileUploadService.getDownload(String(req.params.id))
   res.setHeader('Content-Type', file.mimeType)
-  res.setHeader('Content-Disposition', `attachment; filename="${file.originalName.replace(/"/g, '')}"`)
+  res.setHeader('Content-Disposition', contentDisposition(file.originalName))
   res.setHeader('Content-Length', String(file.sizeBytes))
   stream.pipe(res)
 })

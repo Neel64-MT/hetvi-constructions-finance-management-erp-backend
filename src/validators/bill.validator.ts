@@ -12,7 +12,7 @@ const optionalMoneySchema = z.coerce.number().finite().optional()
 
 export const listBillsQuerySchema = paginationSchema
   .extend({
-    search: z.string().trim().optional(),
+    search: z.string().trim().max(200).optional(),
     direction: billDirectionSchema.optional(),
     fromDate: dateOnlySchema.optional(),
     toDate: dateOnlySchema.optional(),

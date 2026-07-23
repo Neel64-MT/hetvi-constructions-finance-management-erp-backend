@@ -31,7 +31,7 @@ export const titleSchema = z.string().trim().min(1).max(512)
 
 export function financeListQuerySchema(sortFields: [string, ...string[]]) {
   return paginationSchema.extend({
-    search: z.string().trim().optional(),
+    search: z.string().trim().max(200).optional(),
     fromDate: dateOnlySchema.optional(),
     toDate: dateOnlySchema.optional(),
     categoryId: z.string().uuid().optional(),

@@ -12,6 +12,7 @@ import type { UserWithRoles } from '../repositories/user.repository.js'
 import { userRepository } from '../repositories/user.repository.js'
 import {
   AuthenticationError,
+  AuthorizationError,
   ConflictError,
   NotFoundError,
 } from '../shared/exceptions/AppError.js'
@@ -24,6 +25,7 @@ import {
   pickDisplayRole,
 } from '../shared/utils/index.js'
 import type { ForgotPasswordBody, LoginBody, ResetPasswordBody, SignupBody } from '../validators/auth.validator.js'
+import { loginProtectionService } from './auth/loginProtection.service.js'
 import { passwordService } from './password.service.js'
 import { permissionService } from './permission.service.js'
 import { tokenService } from './token.service.js'
@@ -64,26 +66,48 @@ export class AuthService {
 
   async login(body: LoginBody, req: Request): Promise<AuthTokensResult> {
     const email = normalizeEmail(body.email)
+
+    const lock = await loginProtectionService.checkLockout(email)
+    if (lock.locked) {
+      await this.logAuth(AuditAction.AUTH_ACCOUNT_LOCKED, undefined, req, {
+        email,
+        remainingMs: lock.remainingMs,
+      })
+      throw new AuthenticationError('Account temporarily locked. Try again later.')
+    }
+
     const user = await userRepository.findByEmail(email)
 
     if (!user || !user.isActive) {
       await passwordService.verify(DUMMY_PASSWORD_HASH, body.password).catch(() => false)
+      const failures = await loginProtectionService.recordFailure(email)
+      await loginProtectionService.applyProgressiveDelay(failures)
       await this.logAuth(AuditAction.AUTH_LOGIN_FAILED, undefined, req, { email })
       throw new AuthenticationError('Invalid email or password')
     }
 
     const valid = await passwordService.verify(user.passwordHash, body.password)
     if (!valid) {
+      const failures = await loginProtectionService.recordFailure(email)
+      await loginProtectionService.applyProgressiveDelay(failures)
       await this.logAuth(AuditAction.AUTH_LOGIN_FAILED, user.id, req, { email })
+      if (failures >= env.LOGIN_MAX_FAILURES) {
+        await this.logAuth(AuditAction.AUTH_ACCOUNT_LOCKED, user.id, req, { email })
+      }
       throw new AuthenticationError('Invalid email or password')
     }
 
+    await loginProtectionService.clearFailures(email)
     await userRepository.updateLastLogin(user.id)
     await this.logAuth(AuditAction.AUTH_LOGIN, user.id, req)
     return this.issueTokens(user, req, body.rememberMe)
   }
 
   async signup(body: SignupBody, req: Request): Promise<AuthTokensResult> {
+    if (!env.AUTH_SIGNUP_ENABLED) {
+      throw new AuthorizationError('Public signup is disabled')
+    }
+
     const email = normalizeEmail(body.email)
     const existing = await userRepository.findByEmail(email)
     if (existing) {
@@ -108,7 +132,19 @@ export class AuthService {
   }
 
   async refresh(rawRefreshToken: string, req: Request): Promise<AuthTokensResult> {
-    const stored = await refreshTokenRepository.findValidByRawToken(rawRefreshToken)
+    const anyStored = await refreshTokenRepository.findByRawToken(rawRefreshToken)
+
+    if (anyStored?.revokedAt && anyStored.replacedByTokenId) {
+      await refreshTokenRepository.revokeAllForUser(anyStored.userId)
+      await userRepository.bumpTokenVersion(anyStored.userId)
+      await invalidateUserSession(anyStored.userId)
+      await this.logAuth(AuditAction.AUTH_REFRESH_REUSE, anyStored.userId, req, {
+        tokenId: anyStored.id,
+      })
+      throw new AuthenticationError('Invalid refresh token')
+    }
+
+    const stored = anyStored && !anyStored.revokedAt && anyStored.expiresAt > new Date() ? anyStored : null
     if (!stored || !stored.user.isActive || stored.user.deletedAt) {
       throw new AuthenticationError('Invalid refresh token')
     }
@@ -133,6 +169,7 @@ export class AuthService {
       sub: stored.user.id,
       email: stored.user.email,
       roles: roleCodes,
+      tv: stored.user.tokenVersion,
     })
 
     const user = this.mapUserResponse(stored.user as UserWithRoles, permissions)
@@ -157,6 +194,7 @@ export class AuthService {
     }
     if (userId) {
       await refreshTokenRepository.revokeAllForUser(userId)
+      await userRepository.bumpTokenVersion(userId)
       await invalidateUserSession(userId)
       await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req, { scope: 'all' })
     }
@@ -164,6 +202,7 @@ export class AuthService {
 
   async logoutAll(userId: string, req: Request): Promise<void> {
     await refreshTokenRepository.revokeAllForUser(userId)
+    await userRepository.bumpTokenVersion(userId)
     await invalidateUserSession(userId)
     await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req, { scope: 'all' })
   }
@@ -174,7 +213,9 @@ export class AuthService {
 
     const genericMessage = 'If an account exists for this email, password reset instructions have been sent.'
 
+    // Timing equalization when account does not exist
     if (!user) {
+      await passwordService.verify(DUMMY_PASSWORD_HASH, 'timing-equalization').catch(() => false)
       return { message: genericMessage }
     }
 
@@ -193,22 +234,35 @@ export class AuthService {
     }
 
     const result: { message: string; devToken?: string } = { message: genericMessage }
-    if (env.NODE_ENV === 'development' && !env.EMAIL_ENABLED) {
+    if (env.ALLOW_DEV_RESET_TOKEN && !env.EMAIL_ENABLED) {
       result.devToken = rawToken
     }
     return result
   }
 
   async resetPassword(body: ResetPasswordBody, req: Request): Promise<void> {
+    const lockKey = `reset:${getClientIp(req) ?? 'unknown'}:${body.token.slice(0, 8)}`
+    const lock = await loginProtectionService.checkLockout(lockKey)
+    if (lock.locked) {
+      throw new AuthenticationError('Too many reset attempts. Try again later.')
+    }
+
     const record = await passwordResetTokenRepository.findValidByRawToken(body.token)
     if (!record || record.user.deletedAt || !record.user.isActive) {
+      const failures = await loginProtectionService.recordFailure(lockKey)
+      await loginProtectionService.applyProgressiveDelay(failures)
+      await this.logAuth(AuditAction.AUTH_PASSWORD_RESET_FAILED, undefined, req, {
+        reason: 'invalid_token',
+      })
       throw new AuthenticationError('Invalid or expired reset token')
     }
 
+    await loginProtectionService.clearFailures(lockKey)
     const passwordHash = await passwordService.hash(body.password)
     await userRepository.updatePassword(record.userId, passwordHash)
     await passwordResetTokenRepository.markUsed(record.id)
     await refreshTokenRepository.revokeAllForUser(record.userId)
+    await userRepository.bumpTokenVersion(record.userId)
     await invalidateUserSession(record.userId)
     await this.logAuth(AuditAction.AUTH_PASSWORD_RESET, record.userId, req)
   }
@@ -246,6 +300,7 @@ export class AuthService {
       sub: user.id,
       email: user.email,
       roles: roleCodes,
+      tv: user.tokenVersion,
     })
 
     return {

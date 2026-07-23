@@ -7,6 +7,7 @@ import {
 } from '../../controllers/file.controller.js'
 import { authenticate } from '../../middleware/authenticate.middleware.js'
 import { requirePermissions } from '../../middleware/authorize.middleware.js'
+import { uploadRateLimiter } from '../../middleware/rateLimit.middleware.js'
 import { uploadSingle } from '../../middleware/upload.middleware.js'
 import { validate } from '../../middleware/validate.middleware.js'
 import { PERMISSIONS } from '../../constants/permissions.js'
@@ -18,6 +19,7 @@ router.use(authenticate)
 
 router.post(
   '/upload',
+  uploadRateLimiter,
   requirePermissions(PERMISSIONS.FILES_UPLOAD),
   validate({ query: uploadModuleQuerySchema }),
   uploadSingle,

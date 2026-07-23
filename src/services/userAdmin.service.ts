@@ -11,12 +11,14 @@ import { logMasterAudit } from '../shared/audit/auditMaster.js'
 import { invalidateUserSession } from './common/cache/index.js'
 import { permissionService } from './permission.service.js'
 import {
+  AuthorizationError,
   ConflictError,
   NotFoundError,
   ValidationAppError,
 } from '../shared/exceptions/AppError.js'
 import { normalizeEmail, paginatedResult, pickDisplayRole } from '../shared/utils/index.js'
-import type { RoleCode } from '../constants/permissions.js'
+import { ROLE_CODES, type RoleCode } from '../constants/permissions.js'
+import { prisma } from '../database/prisma.client.js'
 import type { CreateUserBody, ListUsersQuery, UpdateUserBody } from '../validators/user.validator.js'
 
 export interface UserAdminDto {
@@ -92,6 +94,34 @@ export class UserAdminService {
     return role
   }
 
+  private isAdminUser(user: UserWithRoles): boolean {
+    return user.userRoles.some((ur) => ur.role.code === ROLE_CODES.ADMIN)
+  }
+
+  private async countActiveAdmins(): Promise<number> {
+    return prisma.user.count({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        userRoles: { some: { role: { code: ROLE_CODES.ADMIN } } },
+      },
+    })
+  }
+
+  private assertNotSelf(targetId: string, req: Request, action: string): void {
+    if (req.user?.id === targetId) {
+      throw new AuthorizationError(`Cannot ${action} your own account`)
+    }
+  }
+
+  private async assertNotLastAdmin(user: UserWithRoles, removingAdminPrivilege: boolean): Promise<void> {
+    if (!removingAdminPrivilege || !this.isAdminUser(user)) return
+    const admins = await this.countActiveAdmins()
+    if (admins <= 1) {
+      throw new AuthorizationError('Cannot remove or demote the last active admin')
+    }
+  }
+
   private listWhere(query: ListUsersQuery) {
     return {
       ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
@@ -147,6 +177,17 @@ export class UserAdminService {
   async update(id: string, body: UpdateUserBody, req: Request): Promise<UserAdminDto> {
     const current = await userRepository.findById(id)
     if (!current) throw new NotFoundError('User not found')
+    if (body.isActive === false) {
+      this.assertNotSelf(id, req, 'deactivate')
+      await this.assertNotLastAdmin(current, true)
+    }
+    if (body.roleId) {
+      const newRole = await this.validateRole(body.roleId)
+      if (this.isAdminUser(current) && newRole.code !== ROLE_CODES.ADMIN) {
+        this.assertNotSelf(id, req, 'demote')
+        await this.assertNotLastAdmin(current, true)
+      }
+    }
     if (body.email) {
       const email = normalizeEmail(body.email)
       if (email !== current.email) {
@@ -154,7 +195,6 @@ export class UserAdminService {
         if (dup) throw new ConflictError('A user with this email already exists')
       }
     }
-    if (body.roleId) await this.validateRole(body.roleId)
     const districtId = body.districtId !== undefined ? body.districtId : current.districtId
     const agencyId = body.agencyId !== undefined ? body.agencyId : current.agencyId
     await this.validateLocation(districtId, agencyId)
@@ -170,6 +210,10 @@ export class UserAdminService {
       ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
       ...(body.roleId !== undefined ? { roleId: body.roleId } : {}),
     })
+    if (body.isActive === false || body.password || body.roleId !== undefined) {
+      await refreshTokenRepository.revokeAllForUser(id)
+      await userRepository.bumpTokenVersion(id)
+    }
     await invalidateUserSession(id)
     if (body.roleId !== undefined) await permissionService.clearCache()
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'user', id)
@@ -179,8 +223,15 @@ export class UserAdminService {
   async setStatus(id: string, isActive: boolean, req: Request): Promise<UserAdminDto> {
     const current = await userRepository.findById(id)
     if (!current) throw new NotFoundError('User not found')
+    if (!isActive) {
+      this.assertNotSelf(id, req, 'deactivate')
+      await this.assertNotLastAdmin(current, true)
+    }
     const user = await userRepository.updateUser(id, { isActive })
-    if (!isActive) await refreshTokenRepository.revokeAllForUser(id)
+    if (!isActive) {
+      await refreshTokenRepository.revokeAllForUser(id)
+      await userRepository.bumpTokenVersion(id)
+    }
     await invalidateUserSession(id)
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'user', id, { isActive })
     return mapUser(user)
@@ -189,7 +240,10 @@ export class UserAdminService {
   async remove(id: string, req: Request): Promise<void> {
     const current = await userRepository.findById(id)
     if (!current) throw new NotFoundError('User not found')
+    this.assertNotSelf(id, req, 'delete')
+    await this.assertNotLastAdmin(current, true)
     await refreshTokenRepository.revokeAllForUser(id)
+    await userRepository.bumpTokenVersion(id)
     await userRepository.softDelete(id)
     await invalidateUserSession(id)
     await logMasterAudit(req, AuditAction.MASTERS_DELETE, 'user', id)

@@ -6,7 +6,7 @@ export const investmentStatusSchema = z.enum(['active', 'completed', 'profit_run
 
 export const listInvestmentsQuerySchema = paginationSchema
   .extend({
-    search: z.string().trim().optional(),
+    search: z.string().trim().max(200).optional(),
     investorId: z.string().uuid().optional(),
     status: investmentStatusSchema.optional(),
     fromDate: dateOnlySchema.optional(),

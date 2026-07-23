@@ -4,7 +4,7 @@ Backend service for **FinERP ERP Finance System** — REST APIs for the React fr
 
 ## Status
 
-Phases 1–9 domain + common features complete. **Phase 10** adds production readiness (caching, optional Redis/BullMQ, metrics, tests, DB/API optimizations). See [docs/PHASE10-production.md](docs/PHASE10-production.md).
+Phases 1–9 domain + common features complete. **Phase 10** adds production readiness (caching, optional Redis/BullMQ, metrics, tests, DB/API optimizations). **Phase 11** hardens security (auth, authz, rate limits, uploads, headers, audit). See [docs/PHASE10-production.md](docs/PHASE10-production.md) and [docs/PHASE11-security.md](docs/PHASE11-security.md).
 
 ## Tech stack
 
@@ -66,6 +66,7 @@ npm test
 ## Docs
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [PHASE11-security.md](docs/PHASE11-security.md)
 - [PHASE10-production.md](docs/PHASE10-production.md)
 - [PHASE10-frontend-adoption.md](docs/PHASE10-frontend-adoption.md)
 - [API-PHASE9-common.md](docs/API-PHASE9-common.md)

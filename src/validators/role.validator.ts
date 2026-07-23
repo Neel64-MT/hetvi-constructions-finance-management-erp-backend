@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { paginationSchema, roleActiveFilterSchema } from './common.validator.js'
 
 export const listRolesQuerySchema = paginationSchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(200).optional(),
   status: roleActiveFilterSchema,
   sortBy: z.enum(['name', 'code', 'createdAt']).default('name'),
   sortOrder: z.enum(['asc', 'desc']).default('asc'),

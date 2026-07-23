@@ -1,10 +1,10 @@
+import express from 'express'
 import cookieParser from 'cookie-parser'
 import cors from 'cors'
-import express from 'express'
 import helmet from 'helmet'
 import hpp from 'hpp'
 import { corsOptions } from './config/cors.js'
-import { env } from './config/env.js'
+import { env, isSecureAppEnv } from './config/env.js'
 import apiRoutes from './routes/index.js'
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js'
 import { globalRateLimiter } from './middleware/rateLimit.middleware.js'
@@ -25,8 +25,28 @@ export function createApp(): express.Application {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'none'"],
+        },
+      },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      hsts: isSecureAppEnv()
+        ? { maxAge: 31536000, includeSubDomains: true, preload: false }
+        : false,
     }),
   )
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    )
+    next()
+  })
   app.use(cors(corsOptions))
   app.use(hpp())
   app.use(globalRateLimiter)

@@ -14,13 +14,14 @@ type CachedSession = {
   isActive: boolean
   roles: RoleCode[]
   permissions: string[]
+  tokenVersion: number
 }
 
 async function loadSession(userId: string): Promise<CachedSession | null> {
   const cache = getCache()
   const key = CACHE_KEYS.userSession(userId)
   const hit = await cache.get<CachedSession>(key)
-  if (hit) return hit
+  if (hit && typeof hit.tokenVersion === 'number') return hit
 
   const user = await userRepository.findById(userId)
   if (!user || !user.isActive) return null
@@ -34,6 +35,7 @@ async function loadSession(userId: string): Promise<CachedSession | null> {
     isActive: user.isActive,
     roles: roleCodes,
     permissions,
+    tokenVersion: user.tokenVersion,
   }
   // Cap session cache at access-token window (default 15m) or default TTL, whichever smaller-ish
   const ttl = Math.min(defaultTtlMs(), 60_000)
@@ -57,6 +59,10 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     const session = await loadSession(payload.sub)
     if (!session || !session.isActive) {
       throw new AuthenticationError('User is inactive or not found')
+    }
+
+    if (payload.tv !== session.tokenVersion) {
+      throw new AuthenticationError('Access token has been revoked')
     }
 
     req.user = {

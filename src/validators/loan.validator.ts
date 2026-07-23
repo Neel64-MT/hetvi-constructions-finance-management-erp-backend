@@ -16,7 +16,7 @@ const optionalUuid = z.preprocess(
 
 export const listLoansQuerySchema = paginationSchema
   .extend({
-    search: z.string().trim().optional(),
+    search: z.string().trim().max(200).optional(),
     loanType: loanTypeSchema.optional(),
     partyType: loanPartyTypeSchema.optional(),
     agencyId: z.preprocess(

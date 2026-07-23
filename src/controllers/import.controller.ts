@@ -5,6 +5,10 @@ import { AuditAction } from '../enums/auditAction.enum.js'
 import { prisma } from '../database/prisma.client.js'
 import { logActivity } from '../services/common/activity/activityLog.service.js'
 import {
+  IMPORT_MIME_TYPES,
+  fileUploadService,
+} from '../services/common/fileUpload.service.js'
+import {
   districtImportSchema,
   getImportResource,
   listImportResources,
@@ -15,6 +19,7 @@ import {
   importService,
   parseSpreadsheetBuffer,
 } from '../services/common/import/import.service.js'
+import { scanUploadedBuffer } from '../services/common/virusScan.js'
 import { logCommonAudit } from '../shared/audit/auditCommon.js'
 import { NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
 import { asyncHandler, getRequestId } from '../shared/utils/index.js'
@@ -65,6 +70,29 @@ export const runImport = asyncHandler(async (req: Request, res: Response) => {
   if (!handler) throw new NotFoundError(`Unknown import resource: ${resource}`)
   if (!req.file) {
     throw new ValidationAppError('File is required', [{ field: 'file', message: 'File is required' }])
+  }
+
+  try {
+    fileUploadService.validateFile(
+      {
+        originalname: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size,
+        buffer: req.file.buffer,
+      },
+      IMPORT_MIME_TYPES,
+    )
+    await scanUploadedBuffer(req.file.buffer, {
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      sizeBytes: req.file.size,
+    })
+  } catch (err) {
+    await logCommonAudit(req, AuditAction.FILES_UPLOAD_FAILED, 'Import', undefined, {
+      resource,
+      reason: err instanceof Error ? err.message : 'import_validation_failed',
+    })
+    throw err
   }
 
   const dryRun = Boolean((req.query as { dryRun?: boolean }).dryRun)

@@ -22,8 +22,11 @@ export const emailSchema = z
 export const passwordSchema = z
   .string()
   .min(1, 'Required')
-  .min(6, 'Password must be at least 6 characters')
+  .min(8, 'Password must be at least 8 characters')
   .max(128)
+  .regex(/[A-Z]/, 'Password must include an uppercase letter')
+  .regex(/[a-z]/, 'Password must include a lowercase letter')
+  .regex(/[0-9]/, 'Password must include a digit')
 
 export const entityStatusSchema = z.enum(['active', 'inactive'])
 
@@ -40,7 +43,7 @@ export const roleActiveFilterSchema = z.enum(['active', 'inactive']).optional()
 
 export function masterListQuerySchema(sortFields: [string, ...string[]]) {
   return paginationSchema.extend({
-    search: z.string().trim().optional(),
+    search: z.string().trim().max(200).optional(),
     status: entityStatusSchema.optional(),
     sortBy: z.enum(sortFields).default(sortFields[0]),
     sortOrder: z.enum(['asc', 'desc']).default('asc'),

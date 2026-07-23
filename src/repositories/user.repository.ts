@@ -156,6 +156,16 @@ export class UserRepository {
       })
       .then(() => undefined)
   }
+
+  bumpTokenVersion(userId: string): Promise<number> {
+    return prisma.user
+      .update({
+        where: { id: userId },
+        data: { tokenVersion: { increment: 1 } },
+        select: { tokenVersion: true },
+      })
+      .then((u) => u.tokenVersion)
+  }
 }
 
 export const userRepository = new UserRepository()

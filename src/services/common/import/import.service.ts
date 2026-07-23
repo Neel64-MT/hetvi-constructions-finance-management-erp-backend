@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs'
 import type { Prisma } from '@prisma/client'
 import type { z } from 'zod'
+import { env } from '../../../config/env.js'
 import { prisma } from '../../../database/prisma.client.js'
 import { ValidationAppError } from '../../../shared/exceptions/AppError.js'
 
@@ -118,6 +119,15 @@ export class ImportService {
     rawRows: Record<string, string>[],
     options: { dryRun?: boolean } = {},
   ): Promise<ImportResult> {
+    if (rawRows.length > env.IMPORT_MAX_ROWS) {
+      throw new ValidationAppError('Import exceeds maximum row limit', [
+        {
+          field: 'file',
+          message: `Maximum ${env.IMPORT_MAX_ROWS} data rows allowed`,
+        },
+      ])
+    }
+
     const dryRun = Boolean(options.dryRun)
     const errors: ImportRowError[] = []
     const valid: T[] = []

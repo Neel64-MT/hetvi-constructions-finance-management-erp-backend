@@ -2,14 +2,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { Request } from 'express'
 import { env } from '../../config/env.js'
+import { ROLE_CODES, PERMISSIONS } from '../../constants/permissions.js'
 import { AuditAction } from '../../enums/auditAction.enum.js'
 import { storedFileRepository } from '../../repositories/storedFile.repository.js'
 import { logCommonAudit } from '../../shared/audit/auditCommon.js'
-import { ValidationAppError, NotFoundError } from '../../shared/exceptions/AppError.js'
+import { AuthorizationError, ValidationAppError, NotFoundError } from '../../shared/exceptions/AppError.js'
 import { logActivity } from './activity/activityLog.service.js'
 import { mimeMatchesMagic } from './fileMagic.js'
 import { localStorageProvider } from './storage/localStorageProvider.js'
 import type { StorageProvider } from './storage/storageProvider.js'
+import { scanUploadedBuffer } from './virusScan.js'
 
 export const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -23,6 +25,13 @@ export const ALLOWED_MIME_TYPES = new Set([
   'application/csv',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+])
+
+export const IMPORT_MIME_TYPES = new Set([
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/csv',
+  'application/csv',
 ])
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -58,7 +67,7 @@ function secureStoredName(mimeType: string): string {
 export class FileUploadService {
   constructor(private readonly storage: StorageProvider = localStorageProvider) {}
 
-  validateFile(file: UploadedFileInput): void {
+  validateFile(file: UploadedFileInput, allowedMimes: Set<string> = ALLOWED_MIME_TYPES): void {
     if (!file?.buffer?.length) {
       throw new ValidationAppError('File is required', [{ field: 'file', message: 'File is required' }])
     }
@@ -68,7 +77,7 @@ export class FileUploadService {
         { field: 'file', message: `Max size is ${maxMb} MB` },
       ])
     }
-    if (!ALLOWED_MIME_TYPES.has(file.mimetype)) {
+    if (!allowedMimes.has(file.mimetype)) {
       throw new ValidationAppError('Unsupported file type', [
         { field: 'file', message: `MIME type ${file.mimetype} is not allowed` },
       ])
@@ -81,7 +90,21 @@ export class FileUploadService {
   }
 
   async upload(file: UploadedFileInput, req?: Request, module?: string) {
-    this.validateFile(file)
+    try {
+      this.validateFile(file)
+      await scanUploadedBuffer(file.buffer, {
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+      })
+    } catch (err) {
+      await logCommonAudit(req, AuditAction.FILES_UPLOAD_FAILED, 'StoredFile', undefined, {
+        reason: err instanceof Error ? err.message : 'upload_validation_failed',
+        mimeType: file?.mimetype,
+      })
+      throw err
+    }
+
     const originalName = sanitizeOriginalName(file.originalname || 'upload')
     const storedName = secureStoredName(file.mimetype)
     const checksum = createHash('sha256').update(file.buffer).digest('hex')
@@ -133,6 +156,15 @@ export class FileUploadService {
   async remove(id: string, req?: Request) {
     const row = await storedFileRepository.findById(id)
     if (!row) throw new NotFoundError('File not found')
+
+    const actorId = req?.user?.id
+    const isUploader = Boolean(actorId && row.uploadedById === actorId)
+    const isAdmin = Boolean(req?.user?.roles?.includes(ROLE_CODES.ADMIN))
+    const canManageAuth = Boolean(req?.user?.permissions?.includes(PERMISSIONS.AUTH_MANAGE))
+    if (!isUploader && !isAdmin && !canManageAuth) {
+      throw new AuthorizationError('You can only delete files you uploaded')
+    }
+
     await storedFileRepository.softDelete(id)
     await this.storage.delete(row.storageKey)
     await logCommonAudit(req, AuditAction.FILES_DELETE, 'StoredFile', id, {

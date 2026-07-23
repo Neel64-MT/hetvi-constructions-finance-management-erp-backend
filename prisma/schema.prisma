@@ -14,6 +14,8 @@ model User {
   passwordHash    String    @map("password_hash") @db.VarChar(255)
   phone           String?   @db.VarChar(32)
   isActive        Boolean   @default(true) @map("is_active")
+  /** Bumped on logout-all / password reset / deactivate to invalidate access JWTs. */
+  tokenVersion    Int       @default(0) @map("token_version")
   emailVerifiedAt DateTime? @map("email_verified_at") @db.Timestamptz(6)
   lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(6)
   districtId      String?   @map("district_id") @db.Uuid

@@ -18,7 +18,8 @@ export class LocalStorageProvider implements StorageProvider {
 
   private resolvePath(storageKey: string): string {
     const resolved = path.resolve(this.root, storageKey)
-    if (!resolved.startsWith(this.root)) {
+    const rootWithSep = this.root.endsWith(path.sep) ? this.root : `${this.root}${path.sep}`
+    if (resolved !== this.root && !resolved.startsWith(rootWithSep)) {
       throw new NotFoundError('Invalid storage key')
     }
     return resolved

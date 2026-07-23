@@ -38,6 +38,19 @@ export class RefreshTokenRepository {
     })
   }
 
+  /** Lookup by hash including revoked tokens — used for refresh reuse detection. */
+  findByRawToken(rawToken: string) {
+    const tokenHash = hashToken(rawToken)
+    return prisma.refreshToken.findFirst({
+      where: { tokenHash },
+      include: {
+        user: {
+          include: { userRoles: { include: { role: true } } },
+        },
+      },
+    })
+  }
+
   revokeById(id: string, replacedByTokenId?: string) {
     return prisma.refreshToken.update({
       where: { id },

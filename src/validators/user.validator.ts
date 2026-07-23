@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { emailSchema, optionalPhoneSchema, paginationSchema, passwordSchema } from './common.validator.js'
 
 export const listUsersQuerySchema = paginationSchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(200).optional(),
   isActive: z
     .enum(['true', 'false'])
     .optional()
