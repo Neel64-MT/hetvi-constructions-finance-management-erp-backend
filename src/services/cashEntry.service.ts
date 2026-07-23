@@ -29,6 +29,7 @@ import {
   validateAgencyDistrict,
   validateCategoryPair,
 } from './finance/financeValidation.service.js'
+import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
 
 function buildCashWhere(query: ListCashEntriesQuery): Prisma.CashEntryWhereInput {
   const search = query.search?.trim()
@@ -64,10 +65,16 @@ function getIdempotencyKey(req: Request): string | undefined {
 
 export class CashEntryService {
   async list(query: ListCashEntriesQuery) {
-    if (query.export === 'csv') {
-      return { exportNotImplemented: true, message: 'CSV export is not implemented yet' }
-    }
     const where = buildCashWhere(query)
+    if (query.export === 'csv') {
+      const rows = await prisma.cashEntry.findMany({
+        where,
+        take: 10_000,
+        orderBy: { [query.sortBy]: query.sortOrder },
+        include: cashEntryInclude,
+      })
+      return exportLedgerEntriesCsv(rows.map(mapCashEntry), 'cash-entries', 'Cash Entries')
+    }
     const skip = (query.page - 1) * query.limit
     const orderBy = { [query.sortBy]: query.sortOrder }
     const [rows, total] = await cashEntryRepository.list(where, skip, query.limit, orderBy)

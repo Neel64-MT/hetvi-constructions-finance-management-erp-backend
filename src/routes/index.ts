@@ -24,6 +24,13 @@ import investorsRoutes from '../modules/investors/investors.routes.js'
 import investmentsRoutes from '../modules/investments/investments.routes.js'
 import loansRoutes from '../modules/loans/loans.routes.js'
 import dashboardRoutes from '../modules/dashboard/dashboard.routes.js'
+import filesRoutes from '../modules/files/files.routes.js'
+import exportsRoutes from '../modules/exports/exports.routes.js'
+import importsRoutes from '../modules/imports/imports.routes.js'
+import notificationsRoutes from '../modules/notifications/notifications.routes.js'
+import auditLogsRoutes from '../modules/audit-logs/audit-logs.routes.js'
+import activityLogsRoutes from '../modules/activity-logs/activity-logs.routes.js'
+import searchRoutes from '../modules/search/search.routes.js'
 
 const router = Router()
 
@@ -50,5 +57,12 @@ router.use('/investors', investorsRoutes)
 router.use('/investments', investmentsRoutes)
 router.use('/loans', loansRoutes)
 router.use('/dashboard', dashboardRoutes)
+router.use('/files', filesRoutes)
+router.use('/exports', exportsRoutes)
+router.use('/imports', importsRoutes)
+router.use('/notifications', notificationsRoutes)
+router.use('/audit-logs', auditLogsRoutes)
+router.use('/activity-logs', activityLogsRoutes)
+router.use('/search', searchRoutes)
 
 export default router

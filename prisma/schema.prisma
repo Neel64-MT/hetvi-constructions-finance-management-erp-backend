@@ -28,6 +28,9 @@ model User {
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   auditLogs           AuditLog[]
+  activityLogs        ActivityLog[]
+  storedFiles         StoredFile[]
+  notifications       Notification[]
   bankEntriesCreated  BankEntry[]      @relation("BankEntryCreatedBy")
   cashEntriesCreated  CashEntry[]      @relation("CashEntryCreatedBy")
   financeTransfers    FinanceTransfer[]
@@ -132,15 +135,17 @@ model PasswordResetToken {
 }
 
 model AuditLog {
-  id           String   @id @default(uuid()) @db.Uuid
-  actorUserId  String?  @map("actor_user_id") @db.Uuid
-  action       String   @db.VarChar(128)
-  resourceType String   @map("resource_type") @db.VarChar(128)
-  resourceId   String?  @map("resource_id") @db.Uuid
-  metadata     Json     @default("{}") @db.JsonB
-  ipAddress    String?  @map("ip_address") @db.VarChar(45)
-  userAgent    String?  @map("user_agent") @db.VarChar(512)
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id            String   @id @default(uuid()) @db.Uuid
+  actorUserId   String?  @map("actor_user_id") @db.Uuid
+  action        String   @db.VarChar(128)
+  resourceType  String   @map("resource_type") @db.VarChar(128)
+  resourceId    String?  @map("resource_id") @db.Uuid
+  previousValue Json?    @map("previous_value") @db.JsonB
+  newValue      Json?    @map("new_value") @db.JsonB
+  metadata      Json     @default("{}") @db.JsonB
+  ipAddress     String?  @map("ip_address") @db.VarChar(45)
+  userAgent     String?  @map("user_agent") @db.VarChar(512)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
@@ -775,4 +780,119 @@ model LoanRepayment {
   @@index([repaymentDate], map: "loan_repayments_repayment_date_idx")
   @@index([deletedAt], map: "loan_repayments_deleted_at_idx")
   @@map("loan_repayments")
+}
+
+enum StorageProvider {
+  local
+  s3
+
+  @@map("storage_provider")
+}
+
+enum NotificationChannel {
+  in_app
+  email
+  sms
+  push
+
+  @@map("notification_channel")
+}
+
+enum NotificationStatus {
+  pending
+  sent
+  failed
+  read
+
+  @@map("notification_status")
+}
+
+enum ActivityCategory {
+  user
+  api
+  system
+
+  @@map("activity_category")
+}
+
+model StoredFile {
+  id              String          @id @default(uuid()) @db.Uuid
+  originalName    String          @map("original_name") @db.VarChar(512)
+  storedName      String          @map("stored_name") @db.VarChar(255)
+  mimeType        String          @map("mime_type") @db.VarChar(128)
+  sizeBytes       Int             @map("size_bytes")
+  storageProvider StorageProvider @default(local) @map("storage_provider")
+  storageKey      String          @map("storage_key") @db.VarChar(512)
+  checksum        String?         @db.VarChar(128)
+  uploadedById    String?         @map("uploaded_by_id") @db.Uuid
+  module          String?         @db.VarChar(64)
+  deletedAt       DateTime?       @map("deleted_at") @db.Timestamptz(6)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  uploadedBy User? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([uploadedById], map: "stored_files_uploaded_by_idx")
+  @@index([storageKey], map: "stored_files_storage_key_idx")
+  @@index([deletedAt], map: "stored_files_deleted_at_idx")
+  @@map("stored_files")
+}
+
+model NotificationTemplate {
+  id           String              @id @default(uuid()) @db.Uuid
+  key          String              @unique @db.VarChar(128)
+  channel      NotificationChannel
+  subject      String?             @db.VarChar(512)
+  bodyTemplate String              @map("body_template") @db.Text
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("notification_templates")
+}
+
+model Notification {
+  id          String              @id @default(uuid()) @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  channel     NotificationChannel
+  templateKey String?             @map("template_key") @db.VarChar(128)
+  title       String              @db.VarChar(512)
+  body        String              @db.Text
+  payload     Json                @default("{}") @db.JsonB
+  status      NotificationStatus  @default(pending)
+  attempts    Int                 @default(0)
+  lastError   String?             @map("last_error") @db.Text
+  scheduledAt DateTime?           @map("scheduled_at") @db.Timestamptz(6)
+  sentAt      DateTime?           @map("sent_at") @db.Timestamptz(6)
+  readAt      DateTime?           @map("read_at") @db.Timestamptz(6)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)], map: "notifications_user_created_idx")
+  @@index([status], map: "notifications_status_idx")
+  @@index([channel], map: "notifications_channel_idx")
+  @@map("notifications")
+}
+
+model ActivityLog {
+  id           String           @id @default(uuid()) @db.Uuid
+  actorUserId  String?          @map("actor_user_id") @db.Uuid
+  category     ActivityCategory
+  action       String           @db.VarChar(128)
+  module       String?          @db.VarChar(64)
+  resourceType String?          @map("resource_type") @db.VarChar(128)
+  resourceId   String?          @map("resource_id") @db.Uuid
+  message      String           @db.VarChar(1024)
+  metadata     Json             @default("{}") @db.JsonB
+  ipAddress    String?          @map("ip_address") @db.VarChar(45)
+  userAgent    String?          @map("user_agent") @db.VarChar(512)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)], map: "activity_logs_created_at_idx")
+  @@index([actorUserId, createdAt], map: "activity_logs_actor_created_idx")
+  @@index([category, createdAt], map: "activity_logs_category_created_idx")
+  @@map("activity_logs")
 }

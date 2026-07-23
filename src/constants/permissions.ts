@@ -23,6 +23,16 @@ export const PERMISSIONS = {
   LOANS_READ: 'loans:read',
   LOANS_WRITE: 'loans:write',
   DASHBOARD_READ: 'dashboard:read',
+  FILES_UPLOAD: 'files:upload',
+  FILES_READ: 'files:read',
+  EXPORT_EXECUTE: 'export:execute',
+  IMPORT_EXECUTE: 'import:execute',
+  NOTIFICATIONS_READ: 'notifications:read',
+  NOTIFICATIONS_WRITE: 'notifications:write',
+  AUDIT_READ: 'audit:read',
+  ACTIVITY_READ: 'activity:read',
+  SEARCH_READ: 'search:read',
+  DIAGNOSTICS_READ: 'diagnostics:read',
 } as const
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]

@@ -46,3 +46,35 @@ export function masterListQuerySchema(sortFields: [string, ...string[]]) {
     sortOrder: z.enum(['asc', 'desc']).default('asc'),
   })
 }
+
+export type ListFilterDef = {
+  name: string
+  schema: z.ZodTypeAny
+}
+
+/** Builds a reusable list query schema: pagination + search + sort + optional filters. */
+export function createListQuerySchema<T extends [string, ...string[]]>(options: {
+  sortFields: T
+  defaultSort?: T[number]
+  defaultSortOrder?: 'asc' | 'desc'
+  filters?: ListFilterDef[]
+  includeStatus?: boolean
+}) {
+  let shape: z.ZodRawShape = {
+    ...paginationSchema.shape,
+    search: z.string().trim().max(200).optional(),
+    sortBy: z
+      .enum(options.sortFields)
+      .default((options.defaultSort ?? options.sortFields[0]) as T[number]),
+    sortOrder: z.enum(['asc', 'desc']).default(options.defaultSortOrder ?? 'asc'),
+  }
+  if (options.includeStatus) {
+    shape = { ...shape, status: entityStatusSchema.optional() }
+  }
+  for (const filter of options.filters ?? []) {
+    shape = { ...shape, [filter.name]: filter.schema }
+  }
+  return z.object(shape)
+}
+
+export { buildOrderBy, buildSkipTake, parseMultiSearch } from '../shared/utils/listQuery.js'

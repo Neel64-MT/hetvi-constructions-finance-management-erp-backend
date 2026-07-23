@@ -52,3 +52,7 @@ Pino + pino-http. Passwords, cookies, and Authorization headers are redacted.
 ## Phase 2
 
 Business modules (bank, cash, bills, masters) will be added under `src/modules/` without changing the core pipeline.
+
+## Phase 9 — Common Features
+
+Cross-cutting engines under `src/services/common/` (upload/storage, export, import, notifications/queue, search, activity) with routes under `src/modules/{files,exports,imports,notifications,audit-logs,activity-logs,search}/`. See [API-PHASE9-common.md](./API-PHASE9-common.md).

@@ -10,6 +10,8 @@ export async function logMasterAudit(
   resourceType: string,
   resourceId?: string,
   metadata?: Record<string, unknown>,
+  previousValue?: Record<string, unknown> | null,
+  newValue?: Record<string, unknown> | null,
 ): Promise<void> {
   const actorUserId = req.user?.id
   await auditLogRepository.create({
@@ -17,6 +19,8 @@ export async function logMasterAudit(
     action,
     resourceType,
     resourceId,
+    previousValue: (previousValue ?? undefined) as Prisma.InputJsonValue | undefined,
+    newValue: (newValue ?? undefined) as Prisma.InputJsonValue | undefined,
     metadata: (metadata ?? {}) as Prisma.InputJsonValue,
     ipAddress: getClientIp(req),
     userAgent: req.get('user-agent') ?? undefined,

@@ -102,6 +102,66 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       module: 'dashboard',
       description: 'View dashboard KPI summary',
     },
+    {
+      code: PERMISSIONS.FILES_UPLOAD,
+      name: 'Upload files',
+      module: 'files',
+      description: 'Upload files to storage',
+    },
+    {
+      code: PERMISSIONS.FILES_READ,
+      name: 'Read files',
+      module: 'files',
+      description: 'Download and view uploaded files',
+    },
+    {
+      code: PERMISSIONS.EXPORT_EXECUTE,
+      name: 'Execute exports',
+      module: 'export',
+      description: 'Export data to Excel, CSV, or PDF',
+    },
+    {
+      code: PERMISSIONS.IMPORT_EXECUTE,
+      name: 'Execute imports',
+      module: 'import',
+      description: 'Import data from Excel or CSV',
+    },
+    {
+      code: PERMISSIONS.NOTIFICATIONS_READ,
+      name: 'Read notifications',
+      module: 'notifications',
+      description: 'View in-app notifications',
+    },
+    {
+      code: PERMISSIONS.NOTIFICATIONS_WRITE,
+      name: 'Write notifications',
+      module: 'notifications',
+      description: 'Send and manage notifications',
+    },
+    {
+      code: PERMISSIONS.AUDIT_READ,
+      name: 'Read audit trail',
+      module: 'audit',
+      description: 'View audit logs',
+    },
+    {
+      code: PERMISSIONS.ACTIVITY_READ,
+      name: 'Read activity logs',
+      module: 'activity',
+      description: 'View activity logs',
+    },
+    {
+      code: PERMISSIONS.SEARCH_READ,
+      name: 'Global search',
+      module: 'search',
+      description: 'Search across ERP entities',
+    },
+    {
+      code: PERMISSIONS.DIAGNOSTICS_READ,
+      name: 'Read diagnostics',
+      module: 'diagnostics',
+      description: 'View application diagnostics',
+    },
   ]
 
   for (const p of permissions) {
@@ -157,6 +217,11 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     PERMISSIONS.LOANS_READ,
     PERMISSIONS.LOANS_WRITE,
     PERMISSIONS.DASHBOARD_READ,
+    PERMISSIONS.FILES_READ,
+    PERMISSIONS.FILES_UPLOAD,
+    PERMISSIONS.EXPORT_EXECUTE,
+    PERMISSIONS.NOTIFICATIONS_READ,
+    PERMISSIONS.SEARCH_READ,
   ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>
     userPermCodes.includes(p.code as (typeof userPermCodes)[number]),
@@ -183,6 +248,39 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       where: { key: setting.key },
       create: { key: setting.key, value: setting.value },
       update: {},
+    })
+  }
+
+  const notificationTemplates = [
+    {
+      key: 'welcome',
+      channel: 'in_app' as const,
+      subject: 'Welcome',
+      bodyTemplate: 'Welcome to {{appName}}, {{name}}!',
+    },
+    {
+      key: 'export_ready',
+      channel: 'in_app' as const,
+      subject: 'Export ready',
+      bodyTemplate: 'Your {{format}} export "{{filename}}" is ready.',
+    },
+    {
+      key: 'import_complete',
+      channel: 'in_app' as const,
+      subject: 'Import complete',
+      bodyTemplate: 'Import of {{resource}} finished: {{success}} succeeded, {{failed}} failed.',
+    },
+  ]
+
+  for (const tpl of notificationTemplates) {
+    await client.notificationTemplate.upsert({
+      where: { key: tpl.key },
+      create: tpl,
+      update: {
+        channel: tpl.channel,
+        subject: tpl.subject,
+        bodyTemplate: tpl.bodyTemplate,
+      },
     })
   }
 

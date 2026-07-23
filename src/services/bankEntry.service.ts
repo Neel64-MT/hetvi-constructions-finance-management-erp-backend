@@ -30,6 +30,7 @@ import {
   validateAgencyDistrict,
   validateCategoryPair,
 } from './finance/financeValidation.service.js'
+import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
 
 function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput {
   const search = query.search?.trim()
@@ -68,10 +69,16 @@ function getIdempotencyKey(req: Request): string | undefined {
 
 export class BankEntryService {
   async list(query: ListBankEntriesQuery) {
-    if (query.export === 'csv') {
-      return { exportNotImplemented: true, message: 'CSV export is not implemented yet' }
-    }
     const where = buildBankWhere(query)
+    if (query.export === 'csv') {
+      const rows = await prisma.bankEntry.findMany({
+        where,
+        take: 10_000,
+        orderBy: { [query.sortBy]: query.sortOrder },
+        include: bankEntryInclude,
+      })
+      return exportLedgerEntriesCsv(rows.map(mapBankEntry), 'bank-entries', 'Bank Entries')
+    }
     const skip = (query.page - 1) * query.limit
     const orderBy = { [query.sortBy]: query.sortOrder }
     const [rows, total] = await bankEntryRepository.list(where, skip, query.limit, orderBy)

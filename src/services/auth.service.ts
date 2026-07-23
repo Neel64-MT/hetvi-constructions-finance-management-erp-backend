@@ -125,7 +125,6 @@ export class AuthService {
     })
 
     await refreshTokenRepository.revokeById(stored.id, newRecord.id)
-    await this.logAuth(AuditAction.AUTH_REFRESH, stored.userId, req)
 
     const roleCodes = this.getRoleCodes(stored.user as UserWithRoles)
     const permissions = await permissionService.getPermissionsForRoles(roleCodes)

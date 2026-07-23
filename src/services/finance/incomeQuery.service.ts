@@ -11,6 +11,7 @@ import {
 } from '../../shared/finance/ledgerDto.js'
 import { paginatedResult } from '../../shared/utils/index.js'
 import type { ListIncomeQuery } from '../../validators/income.validator.js'
+import { exportLedgerEntriesCsv } from './ledgerExport.js'
 
 const operatingIncome: Prisma.BankEntryWhereInput = {
   entryClass: 'operating',
@@ -63,12 +64,35 @@ function buildSharedFilters(query: ListIncomeQuery): {
 }
 
 export async function listOperatingIncome(query: ListIncomeQuery) {
-  if (query.export === 'csv') {
-    return { exportNotImplemented: true, message: 'CSV export is not implemented yet' }
-  }
   const { bankWhere, cashWhere } = buildSharedFilters(query)
   const includeBank = !query.paymentSource || query.paymentSource === 'bank'
   const includeCash = !query.paymentSource || query.paymentSource === 'cash'
+
+  if (query.export === 'csv') {
+    const [bankRows, cashRows] = await Promise.all([
+      includeBank
+        ? prisma.bankEntry.findMany({
+            where: bankWhere,
+            take: 10_000,
+            orderBy: [{ date: query.sortOrder }, { createdAt: query.sortOrder }],
+            include: bankEntryInclude,
+          })
+        : Promise.resolve([]),
+      includeCash
+        ? prisma.cashEntry.findMany({
+            where: cashWhere,
+            take: 10_000,
+            orderBy: [{ date: query.sortOrder }, { createdAt: query.sortOrder }],
+            include: cashEntryInclude,
+          })
+        : Promise.resolve([]),
+    ])
+    const merged = mergeSortLedgerEntries(
+      [...bankRows.map(mapBankEntry), ...cashRows.map(mapCashEntry)],
+      query.sortOrder,
+    )
+    return exportLedgerEntriesCsv(merged, 'income', 'Operating Income')
+  }
 
   const [bankCount, cashCount] = await Promise.all([
     includeBank ? bankEntryRepository.count(bankWhere) : Promise.resolve(0),
@@ -97,10 +121,7 @@ export async function listOperatingIncome(query: ListIncomeQuery) {
   ])
 
   const merged = mergeSortLedgerEntries(
-    [
-      ...bankRows.map(mapBankEntry),
-      ...cashRows.map(mapCashEntry),
-    ],
+    [...bankRows.map(mapBankEntry), ...cashRows.map(mapCashEntry)],
     query.sortOrder,
   )
   const skip = (query.page - 1) * query.limit
