@@ -27,6 +27,7 @@ import type { ForgotPasswordBody, LoginBody, ResetPasswordBody, SignupBody } fro
 import { passwordService } from './password.service.js'
 import { permissionService } from './permission.service.js'
 import { tokenService } from './token.service.js'
+import { invalidateUserSession } from './common/cache/index.js'
 
 /** Precomputed Argon2id hash used only to equalize login timing when the user is missing/inactive. */
 const DUMMY_PASSWORD_HASH =
@@ -149,18 +150,21 @@ export class AuthService {
       const stored = await refreshTokenRepository.findValidByRawToken(rawRefreshToken)
       if (stored) {
         await refreshTokenRepository.revokeById(stored.id)
+        await invalidateUserSession(stored.userId)
         await this.logAuth(AuditAction.AUTH_LOGOUT, stored.userId, req, { scope: 'current' })
         return
       }
     }
     if (userId) {
       await refreshTokenRepository.revokeAllForUser(userId)
+      await invalidateUserSession(userId)
       await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req, { scope: 'all' })
     }
   }
 
   async logoutAll(userId: string, req: Request): Promise<void> {
     await refreshTokenRepository.revokeAllForUser(userId)
+    await invalidateUserSession(userId)
     await this.logAuth(AuditAction.AUTH_LOGOUT, userId, req, { scope: 'all' })
   }
 
@@ -205,6 +209,7 @@ export class AuthService {
     await userRepository.updatePassword(record.userId, passwordHash)
     await passwordResetTokenRepository.markUsed(record.id)
     await refreshTokenRepository.revokeAllForUser(record.userId)
+    await invalidateUserSession(record.userId)
     await this.logAuth(AuditAction.AUTH_PASSWORD_RESET, record.userId, req)
   }
 

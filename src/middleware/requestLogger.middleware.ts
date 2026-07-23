@@ -14,6 +14,13 @@ export const requestLoggerMiddleware = pinoHttp({
     if (res.statusCode >= 400) return 'warn'
     return 'info'
   },
+  customProps: (req) => {
+    const r = req as Request
+    return {
+      requestId: r.requestId,
+      userId: r.user?.id,
+    }
+  },
   serializers: {
     req(req) {
       return {

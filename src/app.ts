@@ -8,6 +8,7 @@ import { env } from './config/env.js'
 import apiRoutes from './routes/index.js'
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js'
 import { globalRateLimiter } from './middleware/rateLimit.middleware.js'
+import { metricsMiddleware } from './middleware/metrics.middleware.js'
 import { requestIdMiddleware } from './middleware/requestId.middleware.js'
 import { requestLoggerMiddleware } from './middleware/requestLogger.middleware.js'
 
@@ -20,7 +21,12 @@ export function createApp(): express.Application {
 
   app.use(requestIdMiddleware)
   app.use(requestLoggerMiddleware)
-  app.use(helmet())
+  app.use(metricsMiddleware)
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  )
   app.use(cors(corsOptions))
   app.use(hpp())
   app.use(globalRateLimiter)

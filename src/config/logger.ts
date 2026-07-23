@@ -1,5 +1,5 @@
 import pino from 'pino'
-import { env } from './env.js'
+import { env, isSecureAppEnv } from './env.js'
 
 export const logger = pino({
   level: env.LOG_LEVEL,
@@ -16,7 +16,7 @@ export const logger = pino({
     remove: true,
   },
   transport:
-    env.LOG_PRETTY && env.NODE_ENV !== 'production'
+    env.LOG_PRETTY && !isSecureAppEnv()
       ? { target: 'pino-pretty', options: { colorize: true, translateTime: 'SYS:standard' } }
       : undefined,
 })

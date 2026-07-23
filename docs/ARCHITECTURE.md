@@ -1,4 +1,4 @@
-# FinERP Backend — Architecture (Phase 1)
+# FinERP Backend — Architecture
 
 ## Overview
 
@@ -8,9 +8,9 @@ Layered Express + TypeScript API with Prisma (PostgreSQL). Controllers handle HT
 
 - **Routes** — HTTP paths and middleware chains
 - **Controllers** — Parse validated input, call services, shape responses
-- **Services** — Auth, tokens, passwords, permissions
+- **Services** — Auth, tokens, passwords, permissions, domain + common engines
 - **Repositories** — Parameterized Prisma queries only
-- **Middleware** — Cross-cutting concerns (auth, validation, logging, errors)
+- **Middleware** — Cross-cutting concerns (auth, validation, logging, errors, metrics)
 
 ## API envelope
 
@@ -23,16 +23,17 @@ Zod schemas in `src/validators/` with reusable `validate()` middleware. Body sch
 ## Authentication
 
 - **Access token:** JWT in `Authorization: Bearer` header
-- **Refresh token:** Opaque token in HttpOnly, Secure (production), SameSite=strict cookie scoped to `/api/v1/auth`
+- **Refresh token:** Opaque token in HttpOnly, Secure (staging/production via `APP_ENV`), SameSite=strict cookie scoped to `/api/v1/auth`
 - **Passwords:** Argon2id via `argon2`
+- **Session cache:** Short-lived user session cache after JWT verify (invalidated on logout / user mutation)
 
 ## Authorization
 
-RBAC via `roles`, `permissions`, `user_roles`, `role_permissions`. Middleware: `requireRoles`, `requirePermissions`.
+RBAC via `roles`, `permissions`, `user_roles`, `role_permissions`. Middleware: `requireRoles`, `requirePermissions`. Permission lists cached with TTL.
 
-## Logging
+## Logging & metrics
 
-Pino + pino-http. Passwords, cookies, and Authorization headers are redacted.
+Pino + pino-http (passwords/cookies/Authorization redacted). Optional Prometheus text at `GET /health/metrics`. Liveness: `GET /health/live`. Readiness: `GET /health`.
 
 ## Security
 
@@ -40,19 +41,24 @@ Pino + pino-http. Passwords, cookies, and Authorization headers are redacted.
 
 - All database access uses **Prisma Client** (parameterized queries).
 - Dynamic SQL string concatenation is **not permitted**.
-- If raw SQL is required in the future, only `Prisma.$queryRaw` tagged templates with bound parameters are allowed.
+- Raw SQL only via `Prisma.$queryRaw` / `$executeRaw` tagged templates with bound parameters.
 
 ### Other controls
 
-- Helmet, CORS allowlist, rate limiting (stricter on `/auth`)
-- Request body size limits
+- Helmet, CORS allowlist, rate limiting (Redis store when `REDIS_URL` set; stricter on `/auth`)
+- Request body size limits; upload MIME + magic-byte checks
 - Input validation and email normalization
 - Refresh token and reset token values stored as SHA-256 hashes only
+- `APP_ENV` staging/production guards (JWT strength, CORS, secure cookies)
 
-## Phase 2
+## Caching & queues
 
-Business modules (bank, cash, bills, masters) will be added under `src/modules/` without changing the core pipeline.
+- `CacheProvider`: in-memory or Redis (`REDIS_URL`)
+- `JobQueue`: in-process or BullMQ when Redis is configured
+- Used for notifications; reserved job types for email/import/export
 
-## Phase 9 — Common Features
+## Phase history
 
-Cross-cutting engines under `src/services/common/` (upload/storage, export, import, notifications/queue, search, activity) with routes under `src/modules/{files,exports,imports,notifications,audit-logs,activity-logs,search}/`. See [API-PHASE9-common.md](./API-PHASE9-common.md).
+- **Phases 1–8:** Auth, masters, finance, bills, investments, loans, dashboard
+- **Phase 9:** Common features (files, export/import, notifications, audit/activity, search) — see [API-PHASE9-common.md](./API-PHASE9-common.md)
+- **Phase 10:** Optimization & production readiness — see [PHASE10-production.md](./PHASE10-production.md) and [PHASE10-frontend-adoption.md](./PHASE10-frontend-adoption.md)

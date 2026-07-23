@@ -31,6 +31,8 @@ import {
   validateCategoryPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
+import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
+import { invalidateDashboardCache } from './common/cache/index.js'
 
 function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput {
   const search = query.search?.trim()
@@ -86,10 +88,20 @@ export class BankEntryService {
     if (query.bankId) {
       summaryCurrent = await prisma.$transaction(async (tx) => getCurrentBankBalance(tx, query.bankId!))
     }
+    const period = await aggregatePeriodByEntryType('bank', {
+      ...where,
+      deletedAt: null,
+    })
     const result = paginatedResult(rows.map(mapBankEntry), query.page, query.limit, total)
     return {
       ...result,
-      summary: { currentBalance: summaryCurrent != null ? round2(summaryCurrent) : undefined },
+      summary: {
+        currentBalance: summaryCurrent != null ? round2(summaryCurrent) : undefined,
+        incomeTotal: period.incomeTotal,
+        expenseTotal: period.expenseTotal,
+        incomeCount: period.incomeCount,
+        expenseCount: period.expenseCount,
+      },
     }
   }
 
@@ -151,6 +163,7 @@ export class BankEntryService {
       bankId: body.bankId,
       amount,
     })
+    void invalidateDashboardCache()
     return mapBankEntry(row)
   }
 
@@ -225,6 +238,7 @@ export class BankEntryService {
     })
 
     await logFinanceAudit(req, AuditAction.FINANCE_UPDATE, 'bank_entry', id)
+    void invalidateDashboardCache()
     return mapBankEntry(row)
   }
 
@@ -240,6 +254,7 @@ export class BankEntryService {
     })
 
     await logFinanceAudit(req, AuditAction.FINANCE_DELETE, 'bank_entry', id)
+    void invalidateDashboardCache()
   }
 
   private inferOperation(row: {

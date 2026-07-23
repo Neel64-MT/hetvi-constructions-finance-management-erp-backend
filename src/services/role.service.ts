@@ -4,6 +4,7 @@ import { AuditAction } from '../enums/auditAction.enum.js'
 import { roleRepository } from '../repositories/role.repository.js'
 import { logMasterAudit } from '../shared/audit/auditMaster.js'
 import { ConflictError, NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
+import { permissionService } from './permission.service.js'
 import { paginatedResult, slugifyRoleCode } from '../shared/utils/index.js'
 import type { CreateRoleBody, ListRolesQuery, UpdateRoleBody } from '../validators/role.validator.js'
 
@@ -99,6 +100,7 @@ export class RoleService {
       ...(body.description !== undefined ? { description: body.description } : {}),
       ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
     })
+    await permissionService.clearCache()
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'role', id)
     return mapRole(row)
   }
@@ -110,6 +112,7 @@ export class RoleService {
       throw new ValidationAppError('System roles cannot be deactivated', { field: 'isActive' })
     }
     const row = await roleRepository.update(id, { isActive })
+    await permissionService.clearCache()
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'role', id, { isActive })
     return mapRole(row)
   }
@@ -125,6 +128,7 @@ export class RoleService {
       throw new ConflictError('Role is assigned to users and cannot be deleted')
     }
     await roleRepository.softDelete(id)
+    await permissionService.clearCache()
     await logMasterAudit(req, AuditAction.MASTERS_DELETE, 'role', id)
   }
 }

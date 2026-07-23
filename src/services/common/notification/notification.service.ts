@@ -7,7 +7,8 @@ import { logCommonAudit } from '../../../shared/audit/auditCommon.js'
 import { NotFoundError, ValidationAppError } from '../../../shared/exceptions/AppError.js'
 import { buildSkipTake, paginatedResult } from '../../../shared/utils/listQuery.js'
 import { logActivity } from '../activity/activityLog.service.js'
-import { notificationQueue } from '../queue/inProcessQueue.js'
+import { getJobQueue } from '../queue/index.js'
+import { JOB_TYPES } from '../queue/jobQueue.js'
 import { channelAdapters } from './channels.js'
 
 export function renderTemplate(template: string, data: Record<string, unknown>): string {
@@ -17,13 +18,11 @@ export function renderTemplate(template: string, data: Record<string, unknown>):
   })
 }
 
-const JOB_TYPE = 'notification.deliver'
-
 let queueInitialized = false
 
 function ensureQueue(): void {
   if (queueInitialized) return
-  notificationQueue.register(JOB_TYPE, async (job) => {
+  getJobQueue().register(JOB_TYPES.NOTIFICATION_DELIVER, async (job) => {
     const notificationId = String(job.payload.notificationId)
     const row = await notificationRepository.findById(notificationId)
     if (!row) return
@@ -100,7 +99,7 @@ export class NotificationService {
       status: 'pending',
     })
 
-    notificationQueue.enqueue(JOB_TYPE, { notificationId: row.id })
+    getJobQueue().enqueue(JOB_TYPES.NOTIFICATION_DELIVER, { notificationId: row.id })
 
     await logCommonAudit(input.req, AuditAction.NOTIFICATIONS_SEND, 'Notification', row.id, {
       channel: input.channel,
@@ -149,6 +148,11 @@ export class NotificationService {
       readAt: new Date(),
     })
     return this.mapNotification(updated)
+  }
+
+  async unreadCount(userId: string) {
+    const count = await notificationRepository.countUnread(userId)
+    return { count }
   }
 
   async listTemplates() {

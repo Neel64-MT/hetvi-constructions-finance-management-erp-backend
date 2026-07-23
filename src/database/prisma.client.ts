@@ -4,10 +4,16 @@ import { logger } from '../config/logger.js'
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient }
 
+const logLevels: Array<'query' | 'warn' | 'error'> = env.LOG_SQL
+  ? ['query', 'warn', 'error']
+  : env.NODE_ENV === 'development'
+    ? ['warn', 'error']
+    : ['error']
+
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
-    log: env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+    log: logLevels,
   })
 
 if (env.NODE_ENV !== 'production') {

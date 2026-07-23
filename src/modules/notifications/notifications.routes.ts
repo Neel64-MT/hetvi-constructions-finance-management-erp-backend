@@ -4,6 +4,7 @@ import {
   listNotifications,
   markNotificationRead,
   sendNotification,
+  unreadNotificationCount,
 } from '../../controllers/notification.controller.js'
 import { authenticate } from '../../middleware/authenticate.middleware.js'
 import { requirePermissions } from '../../middleware/authorize.middleware.js'
@@ -23,6 +24,11 @@ router.get(
   requirePermissions(PERMISSIONS.NOTIFICATIONS_READ),
   validate({ query: listNotificationsQuerySchema }),
   listNotifications,
+)
+router.get(
+  '/unread-count',
+  requirePermissions(PERMISSIONS.NOTIFICATIONS_READ),
+  unreadNotificationCount,
 )
 router.get(
   '/templates',

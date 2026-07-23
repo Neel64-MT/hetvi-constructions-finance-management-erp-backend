@@ -2,7 +2,18 @@ import type { Prisma } from '@prisma/client'
 import type { Request } from 'express'
 import { AuditAction } from '../../enums/auditAction.enum.js'
 import { auditLogRepository } from '../../repositories/auditLog.repository.js'
+import { invalidateLookupsCache } from '../../services/common/cache/index.js'
 import { getClientIp } from '../utils/index.js'
+
+const LOOKUP_RESOURCE_TYPES = new Set([
+  'district',
+  'agency',
+  'category',
+  'sub_category',
+  'subCategory',
+  'bank',
+  'role',
+])
 
 export async function logMasterAudit(
   req: Request,
@@ -25,4 +36,7 @@ export async function logMasterAudit(
     ipAddress: getClientIp(req),
     userAgent: req.get('user-agent') ?? undefined,
   })
+  if (LOOKUP_RESOURCE_TYPES.has(resourceType)) {
+    void invalidateLookupsCache()
+  }
 }

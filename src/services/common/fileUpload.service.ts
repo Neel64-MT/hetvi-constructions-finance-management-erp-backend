@@ -7,6 +7,7 @@ import { storedFileRepository } from '../../repositories/storedFile.repository.j
 import { logCommonAudit } from '../../shared/audit/auditCommon.js'
 import { ValidationAppError, NotFoundError } from '../../shared/exceptions/AppError.js'
 import { logActivity } from './activity/activityLog.service.js'
+import { mimeMatchesMagic } from './fileMagic.js'
 import { localStorageProvider } from './storage/localStorageProvider.js'
 import type { StorageProvider } from './storage/storageProvider.js'
 
@@ -70,6 +71,11 @@ export class FileUploadService {
     if (!ALLOWED_MIME_TYPES.has(file.mimetype)) {
       throw new ValidationAppError('Unsupported file type', [
         { field: 'file', message: `MIME type ${file.mimetype} is not allowed` },
+      ])
+    }
+    if (!mimeMatchesMagic(file.mimetype, file.buffer)) {
+      throw new ValidationAppError('File content does not match declared type', [
+        { field: 'file', message: 'Magic-byte check failed for declared MIME type' },
       ])
     }
   }

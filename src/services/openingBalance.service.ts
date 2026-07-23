@@ -1,4 +1,5 @@
 import type { Request } from 'express'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../database/prisma.client.js'
 import { AuditAction } from '../enums/auditAction.enum.js'
 import { bankRepository } from '../repositories/bank.repository.js'
@@ -12,13 +13,15 @@ import { decimalToNumber, round2 } from '../shared/finance/money.js'
 import { companyValueSchema } from '../validators/setting.validator.js'
 import {
   getCompanyCashSettings,
-  getCurrentBankBalance,
   getCurrentCashBalance,
   lockBankRow,
   lockCashSettings,
   recalculateBankSnapshots,
   recalculateCashSnapshots,
 } from './finance/balance.service.js'
+import { invalidateDashboardCache } from './common/cache/index.js'
+
+type LatestBalanceRow = { bank_id: string; balance_after: Prisma.Decimal }
 
 export class OpeningBalanceService {
   async getSummary() {
@@ -26,31 +29,39 @@ export class OpeningBalanceService {
       where: { deletedAt: null, status: 'active' },
       orderBy: { name: 'asc' },
     })
-    const { openingCash, currentCash, cashLedgerFromDate } = await prisma.$transaction(
-      async (tx) => {
+
+    const [cashBundle, latestBalances] = await Promise.all([
+      prisma.$transaction(async (tx) => {
         const settings = await getCompanyCashSettings(tx)
         return {
           openingCash: settings.openingCashBalance,
           currentCash: await getCurrentCashBalance(tx),
           cashLedgerFromDate: settings.cashLedgerFromDate,
         }
-      },
-    )
-    const bankRows = await Promise.all(
-      banks.map(async (b) => {
-        const current = await prisma.$transaction(async (tx) => getCurrentBankBalance(tx, b.id))
-        return {
-          bankId: b.id,
-          bankName: b.name,
-          openingBalance: decimalToNumber(b.openingBalance),
-          currentBalance: round2(current),
-        }
       }),
+      prisma.$queryRaw<LatestBalanceRow[]>`
+        SELECT DISTINCT ON (bank_id) bank_id, balance_after
+        FROM bank_entries
+        WHERE deleted_at IS NULL
+        ORDER BY bank_id, date DESC, created_at DESC, id DESC
+      `,
+    ])
+
+    const balanceByBank = new Map(
+      latestBalances.map((r) => [r.bank_id, decimalToNumber(r.balance_after)]),
     )
+
+    const bankRows = banks.map((b) => ({
+      bankId: b.id,
+      bankName: b.name,
+      openingBalance: decimalToNumber(b.openingBalance),
+      currentBalance: round2(balanceByBank.get(b.id) ?? decimalToNumber(b.openingBalance)),
+    }))
+
     return {
-      openingCashBalance: round2(openingCash),
-      currentCashBalance: round2(currentCash),
-      cashLedgerFromDate,
+      openingCashBalance: round2(cashBundle.openingCash),
+      currentCashBalance: round2(cashBundle.currentCash),
+      cashLedgerFromDate: cashBundle.cashLedgerFromDate,
       banks: bankRows,
     }
   }
@@ -78,6 +89,7 @@ export class OpeningBalanceService {
       before,
       after: round2(openingBalance),
     })
+    void invalidateDashboardCache()
     return { bankId, openingBalance: round2(openingBalance) }
   }
 
@@ -112,6 +124,7 @@ export class OpeningBalanceService {
       before,
       after: round2(openingCashBalance),
     })
+    void invalidateDashboardCache()
     return { openingCashBalance: round2(openingCashBalance) }
   }
 }

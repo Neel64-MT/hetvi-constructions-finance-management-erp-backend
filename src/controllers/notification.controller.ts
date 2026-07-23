@@ -46,3 +46,9 @@ export const listNotificationTemplates = asyncHandler(async (req: Request, res: 
   const data = await notificationService.listTemplates()
   sendSuccess(res, data, 'OK', HTTP_STATUS.OK, String(getRequestId(req)))
 })
+
+export const unreadNotificationCount = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user?.id) throw new AuthenticationError()
+  const data = await notificationService.unreadCount(req.user.id)
+  sendSuccess(res, data, 'OK', HTTP_STATUS.OK, String(getRequestId(req)))
+})

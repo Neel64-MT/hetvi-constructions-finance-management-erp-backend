@@ -1,10 +1,10 @@
 # FinERP Backend
 
-Backend service for **FinERP ERP Finance System** — REST APIs for the React frontend ([finance-management](../finance-management)).
+Backend service for **FinERP ERP Finance System** — REST APIs for the React frontend.
 
 ## Status
 
-Phase 1 foundation: environment config, PostgreSQL/Prisma, logging, errors, validation, JWT auth, RBAC middleware.
+Phases 1–9 domain + common features complete. **Phase 10** adds production readiness (caching, optional Redis/BullMQ, metrics, tests, DB/API optimizations). See [docs/PHASE10-production.md](docs/PHASE10-production.md).
 
 ## Tech stack
 
@@ -12,17 +12,19 @@ Phase 1 foundation: environment config, PostgreSQL/Prisma, logging, errors, vali
 - PostgreSQL + Prisma
 - JWT access tokens + HttpOnly refresh cookie
 - Zod validation, Pino logging
+- Optional Redis (`REDIS_URL`) for cache, rate limits, and BullMQ jobs
 
 ## Prerequisites
 
 - Node.js 20+
 - PostgreSQL 15+
+- Redis (optional; required for multi-instance production)
 
 ## Setup
 
 ```bash
 cp .env.example .env
-# Set DB_* (or DATABASE_URL) and JWT_ACCESS_SECRET (min 32 chars)
+# Set DB_* (or DATABASE_URL), JWT_ACCESS_SECRET (min 32 chars), APP_ENV
 
 npm install
 npm run prisma:generate
@@ -30,7 +32,9 @@ npm run prisma:migrate
 npm run prisma:seed
 ```
 
-**Database env:** Set `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` (optional `DB_POOL_MAX`). When all `DB_*` fields are set, they **override** `DATABASE_URL`. Server port uses `PORT` (or `APP_PORT`). Special characters in passwords are URL-encoded when building the connection string.
+**Database env:** Set `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` (optional `DB_POOL_MAX`). When all `DB_*` fields are set, they **override** `DATABASE_URL`. Server port uses `PORT` (or `APP_PORT`).
+
+**App env:** `APP_ENV` is `development | staging | production` (separate from `NODE_ENV`). Staging/production enforce strong JWT, non-wildcard CORS, and secure cookies.
 
 ## Run
 
@@ -38,36 +42,30 @@ npm run prisma:seed
 npm run dev
 ```
 
-Server: `http://localhost:3000`  
-API prefix: `/api/v1`
+Production:
 
-## Scripts
+```bash
+npm run build
+npm run prisma:migrate:deploy
+npm start
+```
 
-| Script | Description |
-|--------|-------------|
-| `npm run dev` | Development with hot reload |
-| `npm run build` | Compile TypeScript |
-| `npm start` | Run compiled server |
-| `npm run prisma:migrate` | Apply migrations (dev) |
-| `npm run prisma:seed` | Seed roles, permissions, optional admin |
+## Tests
 
-## Key endpoints (Phase 1)
+```bash
+npm test
+```
 
-| Method | Path | Auth |
-|--------|------|------|
-| GET | `/api/v1/health` | Public |
-| POST | `/api/v1/auth/login` | Public |
-| POST | `/api/v1/auth/signup` | Public |
-| POST | `/api/v1/auth/refresh` | Refresh cookie |
-| POST | `/api/v1/auth/logout` | Optional |
-| GET | `/api/v1/auth/me` | Bearer JWT |
-| GET | `/api/v1/auth/admin/ping` | Bearer + `admin` role |
+## Health
 
-## Documentation
+- `GET /api/v1/health/live` — liveness
+- `GET /api/v1/health` — readiness (DB)
+- `GET /api/v1/health/diagnostics` — gated diagnostics
+- `GET /api/v1/health/metrics` — Prometheus text (gated)
+
+## Docs
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [DATABASE-PHASE1.md](docs/DATABASE-PHASE1.md)
-
-## Frontend integration
-
-The frontend data layer (`finance-management/src/data/store.ts`) can be swapped for HTTP clients calling these APIs without changing page components.
+- [PHASE10-production.md](docs/PHASE10-production.md)
+- [PHASE10-frontend-adoption.md](docs/PHASE10-frontend-adoption.md)
+- [API-PHASE9-common.md](docs/API-PHASE9-common.md)

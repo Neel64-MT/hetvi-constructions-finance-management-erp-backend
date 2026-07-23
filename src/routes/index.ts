@@ -31,11 +31,13 @@ import notificationsRoutes from '../modules/notifications/notifications.routes.j
 import auditLogsRoutes from '../modules/audit-logs/audit-logs.routes.js'
 import activityLogsRoutes from '../modules/activity-logs/activity-logs.routes.js'
 import searchRoutes from '../modules/search/search.routes.js'
+import lookupsRoutes from '../modules/lookups/lookups.routes.js'
 
 const router = Router()
 
 router.use('/health', healthRoutes)
 router.use('/auth', authRoutes)
+router.use('/lookups', lookupsRoutes)
 router.use('/banks', banksRoutes)
 router.use('/banks', bankOpeningBalanceRouter)
 router.use('/roles', rolesRoutes)

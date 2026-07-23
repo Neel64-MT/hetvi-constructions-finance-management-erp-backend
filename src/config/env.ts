@@ -6,17 +6,25 @@ const optionalString = z
   .optional()
   .transform((v) => (v === undefined ? undefined : stripEnvValue(v)))
 
+const boolFromEnv = (defaultTrue = false) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return defaultTrue
+      return v === '1' || v === 'true'
+    })
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /** Deployment tier — separate from NODE_ENV (e.g. NODE_ENV=production + APP_ENV=staging). */
+  APP_ENV: z.enum(['development', 'staging', 'production']).default('development'),
   APP_NAME: z.string().min(1).default('FinERP'),
   /** Prefer `PORT`; falls back to `APP_PORT`, then 3000 */
   PORT: z.coerce.number().int().positive().optional(),
   APP_PORT: z.coerce.number().int().positive().optional(),
   API_PREFIX: z.string().startsWith('/').default('/api/v1'),
-  TRUST_PROXY: z
-    .string()
-    .optional()
-    .transform((v) => v === '1' || v === 'true'),
+  TRUST_PROXY: boolFromEnv(false),
 
   DATABASE_URL: optionalString,
   DB_HOST: optionalString,
@@ -24,6 +32,10 @@ const envSchema = z.object({
   DB_USERNAME: optionalString,
   DB_PASSWORD: optionalString,
   DB_DATABASE: optionalString,
+  /**
+   * Reserved for external poolers (PgBouncer). Prisma Client only honors
+   * `connection_limit` from DB_POOL_MAX — DB_POOL_MIN is documented but unused.
+   */
   DB_POOL_MIN: z.coerce.number().int().nonnegative().optional(),
   DB_POOL_MAX: z.coerce.number().int().positive().optional(),
 
@@ -42,10 +54,8 @@ const envSchema = z.object({
   ARGON2_PARALLELISM: z.coerce.number().int().positive().optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
-  LOG_PRETTY: z
-    .string()
-    .optional()
-    .transform((v) => v === '1' || v === 'true'),
+  LOG_PRETTY: boolFromEnv(false),
+  LOG_SQL: boolFromEnv(false),
 
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
 
@@ -58,10 +68,7 @@ const envSchema = z.object({
   UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10_485_760),
   UPLOAD_DIR: z.string().default('uploads'),
 
-  EMAIL_ENABLED: z
-    .string()
-    .optional()
-    .transform((v) => v === '1' || v === 'true'),
+  EMAIL_ENABLED: boolFromEnv(false),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().optional(),
   SMTP_USER: z.string().optional(),
@@ -69,6 +76,13 @@ const envSchema = z.object({
   EMAIL_FROM: z.string().optional(),
 
   DATA_ENCRYPTION_KEY: z.string().optional(),
+
+  /** Optional Redis — enables Redis cache, rate-limit store, and BullMQ. */
+  REDIS_URL: optionalString,
+  CACHE_TTL_DEFAULT_MS: z.coerce.number().int().positive().default(60_000),
+  QUEUE_CONCURRENCY: z.coerce.number().int().positive().default(4),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+  METRICS_ENABLED: boolFromEnv(true),
 
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   SEED_ADMIN_PASSWORD: z.string().min(6).optional(),
@@ -90,6 +104,7 @@ export type Env = Omit<
   DATABASE_URL: string
   DB_POOL_MIN?: number
   DB_POOL_MAX?: number
+  REDIS_URL?: string
 }
 
 function resolveDatabaseUrl(data: RawEnv): string {
@@ -120,6 +135,10 @@ function resolveDatabaseUrl(data: RawEnv): string {
   process.exit(1)
 }
 
+function isSecureTier(appEnv: Env['APP_ENV'], nodeEnv: Env['NODE_ENV']): boolean {
+  return appEnv === 'staging' || appEnv === 'production' || nodeEnv === 'production'
+}
+
 function parseEnv(): Env {
   syncDatabaseUrlFromEnv()
 
@@ -135,14 +154,21 @@ function parseEnv(): Env {
   process.env.DATABASE_URL = DATABASE_URL
 
   const APP_PORT = data.APP_PORT ?? data.PORT ?? 3000
+  const secureTier = isSecureTier(data.APP_ENV, data.NODE_ENV)
 
-  if (data.NODE_ENV === 'production' && data.JWT_ACCESS_SECRET.includes('change-me')) {
-    console.error('JWT_ACCESS_SECRET must be set to a secure value in production')
+  if (secureTier && data.JWT_ACCESS_SECRET.includes('change-me')) {
+    console.error('JWT_ACCESS_SECRET must be set to a secure value in staging/production')
+    process.exit(1)
+  }
+
+  if (secureTier && (data.CORS_ORIGIN.trim() === '*' || data.CORS_ORIGIN.includes('*'))) {
+    console.error('CORS_ORIGIN must not use wildcards in staging/production')
     process.exit(1)
   }
 
   return {
     NODE_ENV: data.NODE_ENV,
+    APP_ENV: data.APP_ENV,
     APP_NAME: data.APP_NAME,
     API_PREFIX: data.API_PREFIX,
     TRUST_PROXY: data.TRUST_PROXY,
@@ -160,7 +186,8 @@ function parseEnv(): Env {
     ARGON2_TIME: data.ARGON2_TIME,
     ARGON2_PARALLELISM: data.ARGON2_PARALLELISM,
     LOG_LEVEL: data.LOG_LEVEL,
-    LOG_PRETTY: data.LOG_PRETTY,
+    LOG_PRETTY: secureTier ? false : data.LOG_PRETTY,
+    LOG_SQL: data.LOG_SQL,
     CORS_ORIGIN: data.CORS_ORIGIN,
     RATE_LIMIT_WINDOW_MS: data.RATE_LIMIT_WINDOW_MS,
     RATE_LIMIT_MAX: data.RATE_LIMIT_MAX,
@@ -175,6 +202,11 @@ function parseEnv(): Env {
     SMTP_PASS: data.SMTP_PASS,
     EMAIL_FROM: data.EMAIL_FROM,
     DATA_ENCRYPTION_KEY: data.DATA_ENCRYPTION_KEY,
+    REDIS_URL: data.REDIS_URL,
+    CACHE_TTL_DEFAULT_MS: data.CACHE_TTL_DEFAULT_MS,
+    QUEUE_CONCURRENCY: data.QUEUE_CONCURRENCY,
+    SHUTDOWN_TIMEOUT_MS: data.SHUTDOWN_TIMEOUT_MS,
+    METRICS_ENABLED: data.METRICS_ENABLED ?? true,
     SEED_ADMIN_EMAIL: data.SEED_ADMIN_EMAIL,
     SEED_ADMIN_PASSWORD: data.SEED_ADMIN_PASSWORD,
     CASH_DAY_CLOSE_CRON_ENABLED: data.CASH_DAY_CLOSE_CRON_ENABLED ?? true,
@@ -188,4 +220,12 @@ export const env = parseEnv()
 
 export function getCorsOrigins(): string[] {
   return env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+}
+
+export function isSecureAppEnv(): boolean {
+  return isSecureTier(env.APP_ENV, env.NODE_ENV)
+}
+
+export function hasRedis(): boolean {
+  return Boolean(env.REDIS_URL?.trim())
 }

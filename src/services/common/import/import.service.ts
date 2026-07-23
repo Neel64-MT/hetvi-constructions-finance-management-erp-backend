@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs'
+import type { Prisma } from '@prisma/client'
 import type { z } from 'zod'
 import { prisma } from '../../../database/prisma.client.js'
 import { ValidationAppError } from '../../../shared/exceptions/AppError.js'
@@ -26,7 +27,7 @@ export type ImportResourceHandler<T = Record<string, unknown>> = {
   /** Optional async check against existing DB records */
   findExistingKeys?: (keys: string[]) => Promise<Set<string>>
   /** Persist valid rows; called inside a transaction when dryRun=false */
-  insertMany: (rows: T[]) => Promise<string[]>
+  insertMany: (rows: T[], tx: Prisma.TransactionClient) => Promise<string[]>
 }
 
 const CHUNK_SIZE = 500
@@ -181,10 +182,10 @@ export class ImportService {
     }
 
     const insertedIds: string[] = []
-    await prisma.$transaction(async () => {
+    await prisma.$transaction(async (tx) => {
       for (let i = 0; i < valid.length; i += CHUNK_SIZE) {
         const chunk = valid.slice(i, i + CHUNK_SIZE)
-        const ids = await handler.insertMany(chunk)
+        const ids = await handler.insertMany(chunk, tx)
         insertedIds.push(...ids)
       }
     })

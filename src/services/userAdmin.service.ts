@@ -8,6 +8,8 @@ import type { UserWithRoles } from '../repositories/user.repository.js'
 import { userRepository } from '../repositories/user.repository.js'
 import { passwordService } from './password.service.js'
 import { logMasterAudit } from '../shared/audit/auditMaster.js'
+import { invalidateUserSession } from './common/cache/index.js'
+import { permissionService } from './permission.service.js'
 import {
   ConflictError,
   NotFoundError,
@@ -168,6 +170,8 @@ export class UserAdminService {
       ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
       ...(body.roleId !== undefined ? { roleId: body.roleId } : {}),
     })
+    await invalidateUserSession(id)
+    if (body.roleId !== undefined) await permissionService.clearCache()
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'user', id)
     return mapUser(user)
   }
@@ -177,6 +181,7 @@ export class UserAdminService {
     if (!current) throw new NotFoundError('User not found')
     const user = await userRepository.updateUser(id, { isActive })
     if (!isActive) await refreshTokenRepository.revokeAllForUser(id)
+    await invalidateUserSession(id)
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'user', id, { isActive })
     return mapUser(user)
   }
@@ -186,6 +191,7 @@ export class UserAdminService {
     if (!current) throw new NotFoundError('User not found')
     await refreshTokenRepository.revokeAllForUser(id)
     await userRepository.softDelete(id)
+    await invalidateUserSession(id)
     await logMasterAudit(req, AuditAction.MASTERS_DELETE, 'user', id)
   }
 }

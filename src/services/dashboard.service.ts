@@ -4,6 +4,8 @@ import { prisma } from '../database/prisma.client.js'
 import { billRepository } from '../repositories/bill.repository.js'
 import { cashEntryRepository } from '../repositories/cashEntry.repository.js'
 import { decimalToNumber, round2 } from '../shared/finance/money.js'
+import { CACHE_KEYS } from './common/cache/cacheProvider.js'
+import { defaultTtlMs, getCache } from './common/cache/index.js'
 import { getCurrentCashBalance } from './finance/balance.service.js'
 import { openingBalanceService } from './openingBalance.service.js'
 
@@ -16,6 +18,10 @@ function sumRemaining(value: { toNumber(): number } | null | undefined): number 
 export class DashboardService {
   async getSummary() {
     logger.debug('Dashboard summary requested')
+
+    const cache = getCache()
+    const hit = await cache.get<Record<string, unknown>>(CACHE_KEYS.dashboardSummary)
+    if (hit) return hit
 
     const [balances, totalCashBalance, cashEntryCount, inwardAgg] = await Promise.all([
       openingBalanceService.getSummary(),
@@ -31,7 +37,7 @@ export class DashboardService {
       balances.banks.reduce((sum, row) => sum + row.currentBalance, 0),
     )
 
-    return {
+    const summary = {
       totalBankBalance,
       bankAccountCount: balances.banks.length,
       totalCashBalance,
@@ -39,6 +45,8 @@ export class DashboardService {
       openBillReceivable: sumRemaining(inwardAgg._sum.remainingAmount),
       openReceivableCount: inwardAgg._count._all,
     }
+    await cache.set(CACHE_KEYS.dashboardSummary, summary, Math.min(defaultTtlMs(), 30_000))
+    return summary
   }
 }
 

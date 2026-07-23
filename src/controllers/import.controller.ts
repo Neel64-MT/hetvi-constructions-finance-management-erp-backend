@@ -38,10 +38,10 @@ function ensureDistrictImporter(): void {
         rows.map((r) => r.name.trim().toLowerCase()).filter((n) => keySet.has(n)),
       )
     },
-    insertMany: async (rows: DistrictImportRow[]) => {
-      const created = await prisma.$transaction(
+    insertMany: async (rows: DistrictImportRow[], tx) => {
+      const created = await Promise.all(
         rows.map((row) =>
-          prisma.district.create({
+          tx.district.create({
             data: { name: row.name.trim(), status: row.status },
             select: { id: true },
           }),

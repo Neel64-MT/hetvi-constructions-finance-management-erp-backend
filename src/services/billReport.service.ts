@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
-import { agencyRepository } from '../repositories/agency.repository.js'
 import { billRepository } from '../repositories/bill.repository.js'
+import { prisma } from '../database/prisma.client.js'
 import { mapBill } from '../shared/finance/billDto.js'
 import { decimalToNumber, formatDateOnly, parseDateOnly, round2 } from '../shared/finance/money.js'
 import { paginatedResult } from '../shared/utils/index.js'
@@ -70,10 +70,14 @@ export class BillReportService {
     const where = buildReportWhere(filter)
     const groups = await billRepository.groupByAgency(where)
     const agencyIds = groups.map((g) => g.agencyId).filter((id): id is string => !!id)
-    const agencies = await Promise.all(agencyIds.map((id) => agencyRepository.findById(id)))
-    const nameById = new Map(
-      agencies.filter(Boolean).map((a) => [a!.id, a!.name] as const),
-    )
+    const agencies =
+      agencyIds.length === 0
+        ? []
+        : await prisma.agency.findMany({
+            where: { id: { in: agencyIds }, deletedAt: null },
+            select: { id: true, name: true },
+          })
+    const nameById = new Map(agencies.map((a) => [a.id, a.name] as const))
 
     const items = groups.map((g) => {
       const initialDue = sumNum(g._sum.initialDueAmount)

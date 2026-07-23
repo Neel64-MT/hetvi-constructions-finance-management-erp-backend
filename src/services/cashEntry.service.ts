@@ -30,6 +30,8 @@ import {
   validateCategoryPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
+import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
+import { invalidateDashboardCache } from './common/cache/index.js'
 
 function buildCashWhere(query: ListCashEntriesQuery): Prisma.CashEntryWhereInput {
   const search = query.search?.trim()
@@ -79,8 +81,21 @@ export class CashEntryService {
     const orderBy = { [query.sortBy]: query.sortOrder }
     const [rows, total] = await cashEntryRepository.list(where, skip, query.limit, orderBy)
     const summaryCurrent = await prisma.$transaction(async (tx) => getCurrentCashBalance(tx))
+    const period = await aggregatePeriodByEntryType('cash', {
+      ...where,
+      deletedAt: null,
+    })
     const result = paginatedResult(rows.map(mapCashEntry), query.page, query.limit, total)
-    return { ...result, summary: { currentBalance: round2(summaryCurrent) } }
+    return {
+      ...result,
+      summary: {
+        currentBalance: round2(summaryCurrent),
+        incomeTotal: period.incomeTotal,
+        expenseTotal: period.expenseTotal,
+        incomeCount: period.incomeCount,
+        expenseCount: period.expenseCount,
+      },
+    }
   }
 
   async getById(id: string) {
@@ -140,6 +155,7 @@ export class CashEntryService {
       operation: body.operation,
       amount,
     })
+    void invalidateDashboardCache()
     return mapCashEntry(row)
   }
 
@@ -208,6 +224,7 @@ export class CashEntryService {
     })
 
     await logFinanceAudit(req, AuditAction.FINANCE_UPDATE, 'cash_entry', id)
+    void invalidateDashboardCache()
     return mapCashEntry(row)
   }
 
@@ -223,6 +240,7 @@ export class CashEntryService {
     })
 
     await logFinanceAudit(req, AuditAction.FINANCE_DELETE, 'cash_entry', id)
+    void invalidateDashboardCache()
   }
 
   private inferOperation(row: {

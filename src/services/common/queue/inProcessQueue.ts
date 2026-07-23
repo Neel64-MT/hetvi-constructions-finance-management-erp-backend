@@ -1,22 +1,18 @@
 import { logger } from '../../../config/logger.js'
-
-export type QueueJob = {
-  id: string
-  type: string
-  payload: Record<string, unknown>
-  attempts: number
-  maxAttempts: number
-}
-
-export type QueueHandler = (job: QueueJob) => Promise<void>
+import type { JobQueue, QueueHandler, QueueJob } from './jobQueue.js'
 
 /**
- * In-process async queue with retry. Interface is Bull-ready for future Redis.
+ * In-process async queue with retry. Used when REDIS_URL is unset.
  */
-export class InProcessQueue {
+export class InProcessQueue implements JobQueue {
+  readonly name = 'memory' as const
   private readonly handlers = new Map<string, QueueHandler>()
   private running = 0
-  private readonly maxConcurrent = 4
+  private readonly maxConcurrent: number
+
+  constructor(maxConcurrent = 4) {
+    this.maxConcurrent = maxConcurrent
+  }
 
   register(type: string, handler: QueueHandler): void {
     this.handlers.set(type, handler)
@@ -60,6 +56,11 @@ export class InProcessQueue {
       this.running--
     }
   }
-}
 
-export const notificationQueue = new InProcessQueue()
+  async close(): Promise<void> {
+    const deadline = Date.now() + 5_000
+    while (this.running > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50))
+    }
+  }
+}

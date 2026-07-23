@@ -62,6 +62,16 @@ export class NotificationRepository {
     ])
   }
 
+  countUnread(userId: string) {
+    return prisma.notification.count({
+      where: {
+        userId,
+        status: { not: 'read' },
+        readAt: null,
+      },
+    })
+  }
+
   findTemplateByKey(key: string) {
     return prisma.notificationTemplate.findUnique({ where: { key } })
   }

@@ -85,6 +85,7 @@ model UserRole {
   role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@id([userId, roleId])
+  @@index([roleId], map: "user_roles_role_id_idx")
   @@map("user_roles")
 }
 
@@ -97,6 +98,7 @@ model RolePermission {
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
   @@id([roleId, permissionId])
+  @@index([permissionId], map: "role_permissions_permission_id_idx")
   @@map("role_permissions")
 }
 
@@ -186,6 +188,7 @@ model District {
 
   @@index([status], map: "districts_status_idx")
   @@index([name], map: "districts_name_idx")
+  @@index([deletedAt, status], map: "districts_deleted_status_idx")
   @@map("districts")
 }
 
@@ -207,6 +210,7 @@ model Agency {
 
   @@index([districtId], map: "agencies_district_id_idx")
   @@index([status], map: "agencies_status_idx")
+  @@index([deletedAt, status], map: "agencies_deleted_status_idx")
   @@map("agencies")
 }
 
@@ -224,6 +228,7 @@ model Category {
 
   @@index([status], map: "categories_status_idx")
   @@index([name], map: "categories_name_idx")
+  @@index([deletedAt, status], map: "categories_deleted_status_idx")
   @@map("categories")
 }
 
@@ -242,6 +247,7 @@ model SubCategory {
 
   @@index([categoryId], map: "sub_categories_category_id_idx")
   @@index([status], map: "sub_categories_status_idx")
+  @@index([deletedAt, status], map: "sub_categories_deleted_status_idx")
   @@map("sub_categories")
 }
 
@@ -270,6 +276,7 @@ model Bank {
   loanRepayments          LoanRepayment[]
 
   @@index([status], map: "banks_status_idx")
+  @@index([deletedAt, status], map: "banks_deleted_status_idx")
   @@map("banks")
 }
 
@@ -473,6 +480,9 @@ model BankEntry {
   @@index([investmentId], map: "bank_entries_investment_id_idx")
   @@index([loanId], map: "bank_entries_loan_id_idx")
   @@index([deletedAt], map: "bank_entries_deleted_at_idx")
+  @@index([deletedAt, date], map: "bank_entries_deleted_date_idx")
+  @@index([deletedAt, bankId, date], map: "bank_entries_deleted_bank_date_idx")
+  @@index([createdById, idempotencyKey], map: "bank_entries_created_by_idempotency_idx")
   @@map("bank_entries")
 }
 
@@ -531,6 +541,8 @@ model CashEntry {
   @@index([investmentId], map: "cash_entries_investment_id_idx")
   @@index([loanId], map: "cash_entries_loan_id_idx")
   @@index([deletedAt], map: "cash_entries_deleted_at_idx")
+  @@index([deletedAt, date], map: "cash_entries_deleted_date_idx")
+  @@index([createdById, idempotencyKey], map: "cash_entries_created_by_idempotency_idx")
   @@map("cash_entries")
 }
 
@@ -872,6 +884,7 @@ model Notification {
   @@index([userId, createdAt(sort: Desc)], map: "notifications_user_created_idx")
   @@index([status], map: "notifications_status_idx")
   @@index([channel], map: "notifications_channel_idx")
+  @@index([userId, status, createdAt], map: "notifications_user_status_created_idx")
   @@map("notifications")
 }
 
