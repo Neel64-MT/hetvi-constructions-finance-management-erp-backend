@@ -207,20 +207,29 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     })
   }
 
-  // User role gets read-only ERP access (loans: write enabled for Phase 7)
+  // User role: same create/update rights as Admin on pages shown in the User nav
+  // (Dashboard, Bank/Cash, Bills, Masters, Investors, Loans, Settings, Files/Export/Import).
+  // Admin-only (not granted): auth:manage, audit:read, activity:read, diagnostics:read.
   const userPermCodes = [
     PERMISSIONS.SETTINGS_READ,
+    PERMISSIONS.SETTINGS_WRITE,
     PERMISSIONS.MASTERS_READ,
+    PERMISSIONS.MASTERS_WRITE,
     PERMISSIONS.FINANCE_READ,
+    PERMISSIONS.FINANCE_WRITE,
     PERMISSIONS.BILLS_READ,
+    PERMISSIONS.BILLS_WRITE,
     PERMISSIONS.INVESTMENTS_READ,
+    PERMISSIONS.INVESTMENTS_WRITE,
     PERMISSIONS.LOANS_READ,
     PERMISSIONS.LOANS_WRITE,
     PERMISSIONS.DASHBOARD_READ,
     PERMISSIONS.FILES_READ,
     PERMISSIONS.FILES_UPLOAD,
     PERMISSIONS.EXPORT_EXECUTE,
+    PERMISSIONS.IMPORT_EXECUTE,
     PERMISSIONS.NOTIFICATIONS_READ,
+    PERMISSIONS.NOTIFICATIONS_WRITE,
     PERMISSIONS.SEARCH_READ,
   ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>

@@ -83,7 +83,7 @@ export class AuthService {
       const failures = await loginProtectionService.recordFailure(email)
       await loginProtectionService.applyProgressiveDelay(failures)
       await this.logAuth(AuditAction.AUTH_LOGIN_FAILED, undefined, req, { email })
-      throw new AuthenticationError('Invalid email or password')
+      throw new AuthenticationError('Incorrect Email Id or Password')
     }
 
     const valid = await passwordService.verify(user.passwordHash, body.password)
@@ -94,7 +94,7 @@ export class AuthService {
       if (failures >= env.LOGIN_MAX_FAILURES) {
         await this.logAuth(AuditAction.AUTH_ACCOUNT_LOCKED, user.id, req, { email })
       }
-      throw new AuthenticationError('Invalid email or password')
+      throw new AuthenticationError('Incorrect Email Id or Password')
     }
 
     await loginProtectionService.clearFailures(email)

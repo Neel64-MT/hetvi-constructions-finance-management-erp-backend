@@ -1,10 +1,13 @@
 import { z } from 'zod'
 import { emailSchema, passwordSchema } from './common.validator.js'
 
+/** Login accepts any non-empty password — complexity is enforced only on create/reset. */
+const loginPasswordSchema = z.string().min(1, 'Required').max(128)
+
 export const loginBodySchema = z
   .object({
     email: emailSchema,
-    password: passwordSchema,
+    password: loginPasswordSchema,
     rememberMe: z.boolean().optional().default(false),
   })
   .strict()
