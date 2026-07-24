@@ -34,10 +34,9 @@ export function renderTemplate(template: string, data: Record<string, unknown>):
   })
 }
 
-let queueInitialized = false
-
-function ensureQueue(): void {
-  if (queueInitialized) return
+/** Register after initJobQueue() so Redis/in-process swap does not drop the handler. */
+export function ensureNotificationWorker(): void {
+  // Always (re)bind to the current queue instance after init may have swapped it.
   getJobQueue().register(JOB_TYPES.NOTIFICATION_DELIVER, async (job) => {
     const notificationId = String(job.payload.notificationId)
     const row = await notificationRepository.findById(notificationId)
@@ -65,14 +64,9 @@ function ensureQueue(): void {
       throw err
     }
   })
-  queueInitialized = true
 }
 
 export class NotificationService {
-  constructor() {
-    ensureQueue()
-  }
-
   async enqueue(input: {
     userId: string
     channel: NotificationChannel
@@ -115,6 +109,7 @@ export class NotificationService {
       status: 'pending',
     })
 
+    ensureNotificationWorker()
     getJobQueue().enqueue(JOB_TYPES.NOTIFICATION_DELIVER, { notificationId: row.id })
 
     await logCommonAudit(input.req, AuditAction.NOTIFICATIONS_SEND, 'Notification', row.id, {

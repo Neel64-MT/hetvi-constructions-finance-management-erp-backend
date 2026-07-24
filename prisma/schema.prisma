@@ -39,6 +39,7 @@ model User {
   billsCreated        Bill[]           @relation("BillCreatedBy")
   investmentsCreated  Investment[]     @relation("InvestmentCreatedBy")
   loansCreated        Loan[]           @relation("LoanCreatedBy")
+  importJobs          ImportJob[]      @relation("ImportJobCreatedBy")
 
   @@index([isActive], map: "users_is_active_idx")
   @@index([districtId], map: "users_district_id_idx")
@@ -276,6 +277,8 @@ model Bank {
   loansAsLender           Loan[]                  @relation("LoanLenderBank")
   loansAsFunding          Loan[]                  @relation("LoanFundingBank")
   loanRepayments          LoanRepayment[]
+  importJobs              ImportJob[]
+  bankTypeAliases         BankTypeAlias[]
 
   @@index([status], map: "banks_status_idx")
   @@index([deletedAt, status], map: "banks_deleted_status_idx")
@@ -318,8 +321,29 @@ enum EntrySource {
   loan
   transfer
   investment
+  import
 
   @@map("entry_source")
+}
+
+enum ImportJobStatus {
+  queued
+  processing
+  needs_bank_mapping
+  completed
+  partial
+  failed
+  cancelled
+
+  @@map("import_job_status")
+}
+
+enum ImportRowStatus {
+  success
+  skipped
+  failed
+
+  @@map("import_row_status")
 }
 
 enum CapexOpex {
@@ -845,11 +869,81 @@ model StoredFile {
   updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   uploadedBy User? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  importJobs     ImportJob[] @relation("ImportJobFile")
+  importJobLogs  ImportJob[] @relation("ImportJobLogFile")
 
   @@index([uploadedById], map: "stored_files_uploaded_by_idx")
   @@index([storageKey], map: "stored_files_storage_key_idx")
   @@index([deletedAt], map: "stored_files_deleted_at_idx")
   @@map("stored_files")
+}
+
+model ImportJob {
+  id             String          @id @default(uuid()) @db.Uuid
+  resource       String          @default("bank-entries") @db.VarChar(64)
+  status         ImportJobStatus @default(queued)
+  fileName       String          @map("file_name") @db.VarChar(512)
+  fileId         String          @map("file_id") @db.Uuid
+  bankId         String?         @map("bank_id") @db.Uuid
+  logFileId      String?         @map("log_file_id") @db.Uuid
+  mapping        Json            @default("{}") @db.JsonB
+  skipRules      Json            @default("{}") @db.JsonB
+  unresolvedBanks Json           @default("[]") @map("unresolved_banks") @db.JsonB
+  totalRows      Int             @default(0) @map("total_rows")
+  processedRows  Int             @default(0) @map("processed_rows")
+  successCount   Int             @default(0) @map("success_count")
+  failedCount    Int             @default(0) @map("failed_count")
+  skippedCount   Int             @default(0) @map("skipped_count")
+  percent        Float           @default(0)
+  lastError      String?         @map("last_error") @db.Text
+  createdById    String?         @map("created_by_id") @db.Uuid
+  startedAt      DateTime?       @map("started_at") @db.Timestamptz(6)
+  completedAt    DateTime?       @map("completed_at") @db.Timestamptz(6)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  file      StoredFile  @relation("ImportJobFile", fields: [fileId], references: [id], onDelete: Restrict)
+  logFile   StoredFile? @relation("ImportJobLogFile", fields: [logFileId], references: [id], onDelete: SetNull)
+  bank      Bank?       @relation(fields: [bankId], references: [id], onDelete: SetNull)
+  createdBy User?       @relation("ImportJobCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  rows      ImportJobRow[]
+
+  @@index([createdById, createdAt(sort: Desc)], map: "import_jobs_created_by_created_idx")
+  @@index([status], map: "import_jobs_status_idx")
+  @@index([bankId, status], map: "import_jobs_bank_status_idx")
+  @@map("import_jobs")
+}
+
+model ImportJobRow {
+  id             String          @id @default(uuid()) @db.Uuid
+  jobId          String          @map("job_id") @db.Uuid
+  excelRow       Int             @map("excel_row")
+  status         ImportRowStatus
+  reason         String?         @db.VarChar(1024)
+  field          String?         @db.VarChar(128)
+  raw            Json            @default("{}") @db.JsonB
+  createdEntryId String?         @map("created_entry_id") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  job ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, status], map: "import_job_rows_job_status_idx")
+  @@index([jobId, excelRow], map: "import_job_rows_job_excel_row_idx")
+  @@map("import_job_rows")
+}
+
+model BankTypeAlias {
+  id        String   @id @default(uuid()) @db.Uuid
+  alias     String   @unique @db.VarChar(255)
+  bankId    String   @map("bank_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  bank Bank @relation(fields: [bankId], references: [id], onDelete: Cascade)
+
+  @@index([bankId], map: "bank_type_aliases_bank_id_idx")
+  @@map("bank_type_aliases")
 }
 
 model NotificationTemplate {

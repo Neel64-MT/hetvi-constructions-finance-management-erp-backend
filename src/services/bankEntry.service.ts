@@ -69,7 +69,58 @@ function getIdempotencyKey(req: Request): string | undefined {
   return key || undefined
 }
 
+export type ImportBankEntryInput = {
+  operation: 'income' | 'expense'
+  date: string
+  title: string
+  amount: number
+  bankId: string
+  categoryId?: string
+  subCategoryId?: string
+  reference?: string
+  notes?: string
+  capexOpex?: 'capex' | 'opex' | 'other'
+}
+
 export class BankEntryService {
+  /**
+   * Create a bank entry from Excel import inside an existing transaction.
+   * Caller owns bank lock, debit checks across the batch, and final snapshot recalc.
+   */
+  async createImported(
+    body: ImportBankEntryInput,
+    opts: {
+      tx: Prisma.TransactionClient
+      createdById?: string
+      idempotencyKey?: string
+    },
+  ) {
+    const mapped = bankOperationToEntry(body.operation)
+    const amount = round2(body.amount)
+    return bankEntryRepository.create(
+      {
+        date: parseDateOnly(body.date),
+        title: body.title.trim(),
+        entryType: mapped.entryType,
+        amount,
+        entryClass: mapped.entryClass,
+        flowType: mapped.flowType,
+        bank: { connect: { id: body.bankId } },
+        category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
+        subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+        reference: body.reference?.trim() || null,
+        notes: body.notes?.trim() || null,
+        capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
+        source: 'import',
+        idempotencyKey: opts.idempotencyKey ?? null,
+        previousBalance: 0,
+        balanceAfter: 0,
+        createdBy: opts.createdById ? { connect: { id: opts.createdById } } : undefined,
+      },
+      opts.tx,
+    )
+  }
+
   async list(query: ListBankEntriesQuery) {
     const where = buildBankWhere(query)
     if (query.export === 'csv') {

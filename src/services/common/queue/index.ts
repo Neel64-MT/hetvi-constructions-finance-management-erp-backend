@@ -16,11 +16,13 @@ export async function initJobQueue(): Promise<JobQueue> {
       queue = new RedisJobQueue(redis)
       logger.info('Job queue using Redis/BullMQ')
     } catch (err) {
+      // Keep the default InProcessQueue instance so any handlers registered
+      // during module load are not orphaned on a discarded queue.
       logger.error({ err }, 'Failed to init Redis job queue — using in-process')
-      queue = new InProcessQueue(env.QUEUE_CONCURRENCY)
     }
   } else {
-    queue = new InProcessQueue(env.QUEUE_CONCURRENCY)
+    // Do not replace the default InProcessQueue — routes/services may already
+    // have registered workers on it before bootstrap calls initJobQueue().
     logger.info('Job queue using in-process memory')
   }
   initialized = true

@@ -1,0 +1,49 @@
+import { z } from 'zod'
+import { paginationSchema } from './common.validator.js'
+
+export const listImportJobsQuerySchema = paginationSchema.extend({
+  status: z
+    .string()
+    .optional()
+    .transform((v) =>
+      v
+        ? v
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined,
+    ),
+})
+
+export const listImportJobRowsQuerySchema = paginationSchema.extend({
+  status: z.enum(['success', 'skipped', 'failed']).optional(),
+})
+
+export const retryImportJobBodySchema = z
+  .object({
+    mode: z.enum(['failed_only', 'full']).default('failed_only'),
+  })
+  .strict()
+
+export const importJobIdParamSchema = z.object({
+  jobId: z.string().uuid(),
+})
+
+export const resolveBanksBodySchema = z
+  .object({
+    mappings: z
+      .array(
+        z.object({
+          alias: z.string().trim().min(1).max(255),
+          bankId: z.string().uuid(),
+        }),
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict()
+
+export type ListImportJobsQuery = z.infer<typeof listImportJobsQuerySchema>
+export type ListImportJobRowsQuery = z.infer<typeof listImportJobRowsQuerySchema>
+export type RetryImportJobBody = z.infer<typeof retryImportJobBodySchema>
+export type ResolveBanksBody = z.infer<typeof resolveBanksBodySchema>

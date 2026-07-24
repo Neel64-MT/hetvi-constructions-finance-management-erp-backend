@@ -7,8 +7,8 @@ import { subCategoryRepository } from '../../repositories/subCategory.repository
 import { ConflictError, NotFoundError, ValidationAppError } from '../../shared/exceptions/AppError.js'
 
 export async function assertManualSource(source: string): Promise<void> {
-  if (source !== 'manual') {
-    throw new ConflictError('Only manual entries can be modified or deleted')
+  if (source !== 'manual' && source !== 'import') {
+    throw new ConflictError('Only manual or imported entries can be modified or deleted')
   }
 }
 
