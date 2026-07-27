@@ -11,12 +11,14 @@ import {
   importResourceParamSchema,
 } from '../../validators/commonFeatures.validator.js'
 import bankEntriesImportRoutes from './bank-entries-import.routes.js'
+import cashEntriesImportRoutes from './cash-entries-import.routes.js'
 
 const router = Router()
 router.use(authenticate)
 
-/** Async bank-entries import — must mount before `/:resource` */
+/** Async bank/cash entry imports — must mount before `/:resource` */
 router.use('/bank-entries', bankEntriesImportRoutes)
+router.use('/cash-entries', cashEntriesImportRoutes)
 
 router.get('/', requirePermissions(PERMISSIONS.IMPORT_EXECUTE), listImportResourceKeys)
 router.post(

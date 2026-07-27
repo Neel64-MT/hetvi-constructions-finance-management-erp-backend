@@ -28,6 +28,7 @@ import {
   assertManualSource,
   validateAgencyDistrict,
   validateCategoryPair,
+  validateSiteRefPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
 import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
@@ -65,7 +66,66 @@ function getIdempotencyKey(req: Request): string | undefined {
   return key || undefined
 }
 
+export type ImportCashEntryInput = {
+  operation: 'income' | 'expense'
+  date: string
+  title: string
+  amount: number
+  categoryId?: string
+  subCategoryId?: string
+  siteId?: string
+  refSiteId?: string
+  vendorId?: string
+  paymentByEmployeeId?: string
+  reference?: string
+  notes?: string
+  capexOpex?: 'capex' | 'opex' | 'other'
+}
+
 export class CashEntryService {
+  /**
+   * Create a cash entry from Excel import inside an existing transaction.
+   * Caller owns cash lock, debit checks across the batch, and final snapshot recalc.
+   */
+  async createImported(
+    body: ImportCashEntryInput,
+    opts: {
+      tx: Prisma.TransactionClient
+      createdById?: string
+      idempotencyKey?: string
+    },
+  ) {
+    const mapped = cashOperationToEntry(body.operation)
+    const amount = round2(body.amount)
+    return cashEntryRepository.create(
+      {
+        date: parseDateOnly(body.date),
+        title: body.title.trim(),
+        entryType: mapped.entryType,
+        amount,
+        entryClass: mapped.entryClass,
+        flowType: mapped.flowType,
+        category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
+        subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+        site: body.siteId ? { connect: { id: body.siteId } } : undefined,
+        refSite: body.refSiteId ? { connect: { id: body.refSiteId } } : undefined,
+        vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
+        paymentByEmployee: body.paymentByEmployeeId
+          ? { connect: { id: body.paymentByEmployeeId } }
+          : undefined,
+        reference: body.reference?.trim() || null,
+        notes: body.notes?.trim() || null,
+        capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
+        source: 'import',
+        idempotencyKey: opts.idempotencyKey ?? null,
+        previousBalance: 0,
+        balanceAfter: 0,
+        createdBy: opts.createdById ? { connect: { id: opts.createdById } } : undefined,
+      },
+      opts.tx,
+    )
+  }
+
   async list(query: ListCashEntriesQuery) {
     const where = buildCashWhere(query)
     if (query.export === 'csv') {
@@ -109,6 +169,7 @@ export class CashEntryService {
     const entryType =
       body.operation === 'adjustment' ? body.entryType! : mapped.entryType
     await validateCategoryPair(body.categoryId, body.subCategoryId)
+    await validateSiteRefPair(body.siteId, body.refSiteId)
     const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
     const amount = round2(body.amount)
     const createdById = req.user?.id
@@ -132,6 +193,12 @@ export class CashEntryService {
           subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
+          site: body.siteId ? { connect: { id: body.siteId } } : undefined,
+          refSite: body.refSiteId ? { connect: { id: body.refSiteId } } : undefined,
+          vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
+          paymentByEmployee: body.paymentByEmployeeId
+            ? { connect: { id: body.paymentByEmployeeId } }
+            : undefined,
           reference: body.reference?.trim() || null,
           notes: body.notes?.trim() || null,
           capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
@@ -174,6 +241,10 @@ export class CashEntryService {
       body.categoryId !== undefined ? body.categoryId : current.categoryId,
       body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
     )
+    await validateSiteRefPair(
+      body.siteId !== undefined ? body.siteId : current.siteId,
+      body.refSiteId !== undefined ? body.refSiteId : current.refSiteId,
+    )
     const geo = await validateAgencyDistrict(
       body.agencyId !== undefined ? body.agencyId : current.agencyId,
       body.districtId !== undefined ? body.districtId : current.districtId,
@@ -210,6 +281,18 @@ export class CashEntryService {
               : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
           district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
+          site: body.siteId ? { connect: { id: body.siteId } } : body.siteId === null ? { disconnect: true } : undefined,
+          refSite: body.refSiteId
+            ? { connect: { id: body.refSiteId } }
+            : body.refSiteId === null
+              ? { disconnect: true }
+              : undefined,
+          vendor: body.vendorId ? { connect: { id: body.vendorId } } : body.vendorId === null ? { disconnect: true } : undefined,
+          paymentByEmployee: body.paymentByEmployeeId
+            ? { connect: { id: body.paymentByEmployeeId } }
+            : body.paymentByEmployeeId === null
+              ? { disconnect: true }
+              : undefined,
           ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
           ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),
           ...(body.capexOpex !== undefined ? { capexOpex: body.capexOpex } : {}),

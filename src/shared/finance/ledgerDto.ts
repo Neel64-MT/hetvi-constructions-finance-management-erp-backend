@@ -24,6 +24,14 @@ export interface LedgerEntryDto {
   agencyName?: string
   districtId?: string
   districtName?: string
+  siteId?: string
+  siteName?: string
+  refSiteId?: string
+  refSiteName?: string
+  vendorId?: string
+  vendorName?: string
+  paymentByEmployeeId?: string
+  paymentByEmployeeName?: string
   reference?: string
   notes?: string
   capexOpex?: string
@@ -87,6 +95,14 @@ export function mapCashEntry(row: CashEntryWithRelations): LedgerEntryDto {
     agencyName: row.agency?.name,
     districtId: row.districtId ?? undefined,
     districtName: row.district?.name,
+    siteId: row.siteId ?? undefined,
+    siteName: row.site?.name,
+    refSiteId: row.refSiteId ?? undefined,
+    refSiteName: row.refSite?.name,
+    vendorId: row.vendorId ?? undefined,
+    vendorName: row.vendor?.name,
+    paymentByEmployeeId: row.paymentByEmployeeId ?? undefined,
+    paymentByEmployeeName: row.paymentByEmployee?.name,
     reference: row.reference ?? undefined,
     notes: row.notes ?? undefined,
     capexOpex: row.capexOpex ?? undefined,

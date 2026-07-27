@@ -8,6 +8,10 @@ export const cashEntryInclude = {
   subCategory: { select: { id: true, name: true } },
   agency: { select: { id: true, name: true } },
   district: { select: { id: true, name: true } },
+  site: { select: { id: true, name: true } },
+  refSite: { select: { id: true, name: true } },
+  vendor: { select: { id: true, name: true } },
+  paymentByEmployee: { select: { id: true, name: true } },
 } satisfies Prisma.CashEntryInclude
 
 export type CashEntryWithRelations = Prisma.CashEntryGetPayload<{ include: typeof cashEntryInclude }>

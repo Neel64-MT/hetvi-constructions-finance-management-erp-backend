@@ -28,11 +28,12 @@ export class ImportJobRepository {
     createdById: string,
     skip: number,
     take: number,
+    resource: string,
     status?: ImportJobStatus[],
   ) {
     const where: Prisma.ImportJobWhereInput = {
       createdById,
-      resource: 'bank-entries',
+      resource,
       ...(status?.length ? { status: { in: status } } : {}),
     }
     return prisma.$transaction([

@@ -72,6 +72,20 @@ export class NotificationRepository {
     })
   }
 
+  markAllReadForUser(userId: string) {
+    return prisma.notification.updateMany({
+      where: {
+        userId,
+        status: { not: 'read' },
+        readAt: null,
+      },
+      data: {
+        status: 'read',
+        readAt: new Date(),
+      },
+    })
+  }
+
   findTemplateByKey(key: string) {
     return prisma.notificationTemplate.findUnique({ where: { key } })
   }

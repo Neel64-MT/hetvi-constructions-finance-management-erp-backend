@@ -254,6 +254,81 @@ model SubCategory {
   @@map("sub_categories")
 }
 
+model Site {
+  id           String       @id @default(uuid()) @db.Uuid
+  name         String       @db.VarChar(255)
+  parentSiteId String?      @map("parent_site_id") @db.Uuid
+  status       EntityStatus @default(active)
+  deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  parentSite  Site?           @relation("SiteHierarchy", fields: [parentSiteId], references: [id], onDelete: SetNull)
+  childSites  Site[]          @relation("SiteHierarchy")
+  cashEntries CashEntry[]
+  aliases     SiteAlias[]
+  secondarySites SecondarySite[]
+
+  @@index([status], map: "sites_status_idx")
+  @@index([name], map: "sites_name_idx")
+  @@index([parentSiteId], map: "sites_parent_site_id_idx")
+  @@index([deletedAt, status], map: "sites_deleted_status_idx")
+  @@map("sites")
+}
+
+model SecondarySite {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(255)
+  siteId    String       @map("site_id") @db.Uuid
+  status    EntityStatus @default(active)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  site        Site                 @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  cashEntries CashEntry[]
+  aliases     SecondarySiteAlias[]
+
+  @@index([siteId], map: "secondary_sites_site_id_idx")
+  @@index([status], map: "secondary_sites_status_idx")
+  @@index([deletedAt, status], map: "secondary_sites_deleted_status_idx")
+  @@map("secondary_sites")
+}
+
+model Vendor {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(255)
+  status    EntityStatus @default(active)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cashEntries CashEntry[]
+  aliases     VendorAlias[]
+
+  @@index([status], map: "vendors_status_idx")
+  @@index([name], map: "vendors_name_idx")
+  @@index([deletedAt, status], map: "vendors_deleted_status_idx")
+  @@map("vendors")
+}
+
+model Employee {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(255)
+  status    EntityStatus @default(active)
+  deletedAt DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cashEntriesPaymentBy CashEntry[] @relation("CashPaymentByEmployee")
+  aliases              EmployeeAlias[]
+
+  @@index([status], map: "employees_status_idx")
+  @@index([name], map: "employees_name_idx")
+  @@index([deletedAt, status], map: "employees_deleted_status_idx")
+  @@map("employees")
+}
+
 model Bank {
   id             String       @id @default(uuid()) @db.Uuid
   name           String       @db.VarChar(255)
@@ -330,6 +405,7 @@ enum ImportJobStatus {
   queued
   processing
   needs_bank_mapping
+  needs_master_mapping
   completed
   partial
   failed
@@ -524,6 +600,10 @@ model CashEntry {
   subCategoryId     String?      @map("sub_category_id") @db.Uuid
   agencyId          String?      @map("agency_id") @db.Uuid
   districtId        String?      @map("district_id") @db.Uuid
+  siteId            String?      @map("site_id") @db.Uuid
+  refSiteId         String?      @map("ref_site_id") @db.Uuid
+  vendorId          String?      @map("vendor_id") @db.Uuid
+  paymentByEmployeeId String?    @map("payment_by_employee_id") @db.Uuid
   reference         String?      @db.VarChar(128)
   notes             String?      @db.Text
   capexOpex         CapexOpex?   @map("capex_opex")
@@ -546,6 +626,10 @@ model CashEntry {
   subCategory           SubCategory?           @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
   agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  site                  Site?                  @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  refSite               SecondarySite?         @relation(fields: [refSiteId], references: [id], onDelete: SetNull)
+  vendor                Vendor?                @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  paymentByEmployee     Employee?              @relation("CashPaymentByEmployee", fields: [paymentByEmployeeId], references: [id], onDelete: SetNull)
   transfer              FinanceTransfer?       @relation(fields: [transferId], references: [id], onDelete: SetNull)
   bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
   investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
@@ -561,6 +645,10 @@ model CashEntry {
   @@index([date], map: "cash_entries_date_idx")
   @@index([flowType], map: "cash_entries_flow_type_idx")
   @@index([categoryId], map: "cash_entries_category_id_idx")
+  @@index([siteId], map: "cash_entries_site_id_idx")
+  @@index([refSiteId], map: "cash_entries_ref_site_id_idx")
+  @@index([vendorId], map: "cash_entries_vendor_id_idx")
+  @@index([paymentByEmployeeId], map: "cash_entries_payment_by_employee_id_idx")
   @@index([source], map: "cash_entries_source_idx")
   @@index([transferId], map: "cash_entries_transfer_id_idx")
   @@index([billId], map: "cash_entries_bill_id_idx")
@@ -887,8 +975,9 @@ model ImportJob {
   bankId         String?         @map("bank_id") @db.Uuid
   logFileId      String?         @map("log_file_id") @db.Uuid
   mapping        Json            @default("{}") @db.JsonB
-  skipRules      Json            @default("{}") @db.JsonB
+  skipRules      Json            @default("{}") @map("skip_rules") @db.JsonB
   unresolvedBanks Json           @default("[]") @map("unresolved_banks") @db.JsonB
+  unresolvedMasters Json         @default("{}") @map("unresolved_masters") @db.JsonB
   totalRows      Int             @default(0) @map("total_rows")
   processedRows  Int             @default(0) @map("processed_rows")
   successCount   Int             @default(0) @map("success_count")
@@ -944,6 +1033,58 @@ model BankTypeAlias {
 
   @@index([bankId], map: "bank_type_aliases_bank_id_idx")
   @@map("bank_type_aliases")
+}
+
+model SiteAlias {
+  id        String   @id @default(uuid()) @db.Uuid
+  alias     String   @unique @db.VarChar(255)
+  siteId    String   @map("site_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId], map: "site_aliases_site_id_idx")
+  @@map("site_aliases")
+}
+
+model SecondarySiteAlias {
+  id              String   @id @default(uuid()) @db.Uuid
+  alias           String   @unique @db.VarChar(255)
+  secondarySiteId String   @map("secondary_site_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  secondarySite SecondarySite @relation(fields: [secondarySiteId], references: [id], onDelete: Cascade)
+
+  @@index([secondarySiteId], map: "secondary_site_aliases_secondary_site_id_idx")
+  @@map("secondary_site_aliases")
+}
+
+model VendorAlias {
+  id        String   @id @default(uuid()) @db.Uuid
+  alias     String   @unique @db.VarChar(255)
+  vendorId  String   @map("vendor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@index([vendorId], map: "vendor_aliases_vendor_id_idx")
+  @@map("vendor_aliases")
+}
+
+model EmployeeAlias {
+  id         String   @id @default(uuid()) @db.Uuid
+  alias      String   @unique @db.VarChar(255)
+  employeeId String   @map("employee_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId], map: "employee_aliases_employee_id_idx")
+  @@map("employee_aliases")
 }
 
 model NotificationTemplate {

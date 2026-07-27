@@ -27,6 +27,12 @@ export const markNotificationRead = asyncHandler(async (req: Request, res: Respo
   sendSuccess(res, data, 'Notification marked as read', HTTP_STATUS.OK, String(getRequestId(req)))
 })
 
+export const markAllNotificationsRead = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user?.id) throw new AuthenticationError()
+  const data = await notificationService.markAllRead(req.user.id)
+  sendSuccess(res, data, 'All notifications marked as read', HTTP_STATUS.OK, String(getRequestId(req)))
+})
+
 export const sendNotification = asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as SendNotificationBody
   const data = await notificationService.enqueue({

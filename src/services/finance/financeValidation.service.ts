@@ -58,6 +58,29 @@ export async function validateAgencyDistrict(
   return { agencyId: null, districtId: null }
 }
 
+export async function validateSiteRefPair(
+  siteId: string | null | undefined,
+  refSiteId: string | null | undefined,
+): Promise<void> {
+  if (!refSiteId) return
+  if (!siteId) {
+    throw new ValidationAppError('Main site is required when reference site is set', {
+      siteId: 'Required',
+    })
+  }
+  const { prisma } = await import('../../database/prisma.client.js')
+  const refSite = await prisma.secondarySite.findFirst({
+    where: { id: refSiteId, deletedAt: null, status: 'active' },
+    select: { siteId: true },
+  })
+  if (!refSite) throw new NotFoundError('Reference site not found')
+  if (refSite.siteId !== siteId) {
+    throw new ValidationAppError('Reference site does not belong to the selected main site', {
+      refSiteId: 'Invalid for site',
+    })
+  }
+}
+
 export async function validateActiveBank(bankId: string): Promise<void> {
   const bank = await bankRepository.findById(bankId)
   if (!bank) throw new NotFoundError('Bank not found')

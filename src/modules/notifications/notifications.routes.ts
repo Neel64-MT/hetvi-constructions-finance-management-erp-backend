@@ -2,6 +2,7 @@ import { Router } from 'express'
 import {
   listNotificationTemplates,
   listNotifications,
+  markAllNotificationsRead,
   markNotificationRead,
   sendNotification,
   unreadNotificationCount,
@@ -34,6 +35,11 @@ router.get(
   '/templates',
   requirePermissions(PERMISSIONS.NOTIFICATIONS_READ),
   listNotificationTemplates,
+)
+router.patch(
+  '/read-all',
+  requirePermissions(PERMISSIONS.NOTIFICATIONS_READ),
+  markAllNotificationsRead,
 )
 router.patch(
   '/:id/read',

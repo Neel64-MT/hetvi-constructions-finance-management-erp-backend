@@ -125,6 +125,7 @@ export class BankEntryImportService {
       userId,
       skip,
       query.limit,
+      BANK_ENTRY_IMPORT_RESOURCE,
       statuses,
     )
     return paginatedResult(

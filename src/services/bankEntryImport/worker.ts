@@ -34,6 +34,7 @@ import {
   type UnresolvedBankAlias,
   type ValidatedImportRow,
 } from './types.js'
+import { processCashEntryImport } from '../cashEntryImport/worker.js'
 
 function buildJobMapping(headers: string[]) {
   return {
@@ -537,11 +538,16 @@ export function ensureBankEntryImportWorker(): void {
   // Always (re)bind to the current queue instance — initJobQueue() may replace
   // the default in-process queue with Redis after modules have already loaded.
   getJobQueue().register(JOB_TYPES.IMPORT_PROCESS, async (job) => {
-    if (job.payload.resource && job.payload.resource !== 'bank-entries') return
+    const resource = String(job.payload.resource ?? 'bank-entries')
+    if (resource === 'cash-entries') {
+      await processCashEntryImport(job)
+      return
+    }
+    if (resource !== 'bank-entries') return
     await processBankEntryImport(job)
   })
   if (!workerRegistered) {
     workerRegistered = true
-    logger.info('Registered IMPORT_PROCESS worker for bank-entries (Sheet1)')
+    logger.info('Registered IMPORT_PROCESS worker for bank-entries and cash-entries')
   }
 }

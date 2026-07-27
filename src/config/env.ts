@@ -81,7 +81,10 @@ const envSchema = z.object({
   UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10_485_760),
   UPLOAD_DIR: z.string().default('uploads'),
   IMPORT_MAX_ROWS: z.coerce.number().int().positive().default(5_000),
-  IMPORT_BANK_ENTRY_MAX_ROWS: z.coerce.number().int().positive().default(200),
+  /** Shared row cap for bank-entries and cash-entries Sheet1 imports. */
+  IMPORT_ENTRY_MAX_ROWS: z.coerce.number().int().positive().default(200),
+  /** @deprecated Use IMPORT_ENTRY_MAX_ROWS */
+  IMPORT_BANK_ENTRY_MAX_ROWS: z.coerce.number().int().positive().optional(),
   IMPORT_BATCH_SIZE: z.coerce.number().int().positive().default(50),
   VIRUS_SCAN_ENABLED: boolFromEnv(false),
 
@@ -238,7 +241,8 @@ function parseEnv(): Env {
     UPLOAD_MAX_BYTES: data.UPLOAD_MAX_BYTES,
     UPLOAD_DIR: data.UPLOAD_DIR,
     IMPORT_MAX_ROWS: data.IMPORT_MAX_ROWS,
-    IMPORT_BANK_ENTRY_MAX_ROWS: data.IMPORT_BANK_ENTRY_MAX_ROWS,
+    IMPORT_ENTRY_MAX_ROWS:
+      data.IMPORT_ENTRY_MAX_ROWS ?? data.IMPORT_BANK_ENTRY_MAX_ROWS ?? 200,
     IMPORT_BATCH_SIZE: data.IMPORT_BATCH_SIZE,
     VIRUS_SCAN_ENABLED: data.VIRUS_SCAN_ENABLED,
     EMAIL_ENABLED: data.EMAIL_ENABLED,

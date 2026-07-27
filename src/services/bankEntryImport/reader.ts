@@ -99,11 +99,11 @@ export async function readSheet1Workbook(buffer: Buffer): Promise<{
     ])
   }
 
-  if (rows.length > env.IMPORT_BANK_ENTRY_MAX_ROWS) {
+  if (rows.length > env.IMPORT_ENTRY_MAX_ROWS) {
     throw new ValidationAppError('Import exceeds maximum row limit', [
       {
         field: 'file',
-        message: `Maximum ${env.IMPORT_BANK_ENTRY_MAX_ROWS} data rows allowed`,
+        message: `Maximum ${env.IMPORT_ENTRY_MAX_ROWS} data rows allowed`,
       },
     ])
   }

@@ -9,6 +9,7 @@ import { getJobQueue, initJobQueue } from './services/common/queue/index.js'
 import { attachRedisRateLimitStores } from './middleware/rateLimit.middleware.js'
 import { startCashDayCloseCron } from './jobs/cashDayClose.cron.js'
 import { ensureBankEntryImportWorker } from './services/bankEntryImport/worker.js'
+import { ensureCashEntryImportWorker } from './services/cashEntryImport/worker.js'
 import { ensureNotificationWorker } from './services/common/notification/notification.service.js'
 
 async function bootstrap(): Promise<void> {
@@ -17,6 +18,7 @@ async function bootstrap(): Promise<void> {
   await initJobQueue()
   // Register workers only after the live queue is chosen (in-process or Redis).
   ensureBankEntryImportWorker()
+  ensureCashEntryImportWorker()
   ensureNotificationWorker()
   attachRedisRateLimitStores()
 

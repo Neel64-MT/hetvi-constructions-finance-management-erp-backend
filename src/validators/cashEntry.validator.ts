@@ -30,6 +30,10 @@ const cashEntryBodyBase = z
     subCategoryId: z.string().uuid().optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
+    siteId: z.string().uuid().optional(),
+    refSiteId: z.string().uuid().optional(),
+    vendorId: z.string().uuid().optional(),
+    paymentByEmployeeId: z.string().uuid().optional(),
     reference: referenceSchema,
     notes: remarksSchema,
     capexOpex: capexOpexSchema,
@@ -52,6 +56,7 @@ export const updateCashEntryBodySchema = cashEntryBodyBase
   .partial()
   .extend({
     operation: cashOperationSchema.optional(),
+    refSiteId: z.string().uuid().nullable().optional(),
   })
   .strict()
 

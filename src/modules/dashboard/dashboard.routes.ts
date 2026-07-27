@@ -1,10 +1,17 @@
 import { Router } from 'express'
-import { getDashboardSummary } from '../../controllers/dashboard.controller.js'
+import {
+  getDashboardBalanceSheet,
+  getDashboardPnl,
+  getDashboardSummary,
+} from '../../controllers/dashboard.controller.js'
 import { authenticate } from '../../middleware/authenticate.middleware.js'
 import { requirePermissions } from '../../middleware/authorize.middleware.js'
 import { validate } from '../../middleware/validate.middleware.js'
 import { PERMISSIONS } from '../../constants/permissions.js'
-import { dashboardSummaryQuerySchema } from '../../validators/dashboard.validator.js'
+import {
+  dashboardReportRangeQuerySchema,
+  dashboardSummaryQuerySchema,
+} from '../../validators/dashboard.validator.js'
 
 const router = Router()
 
@@ -17,11 +24,22 @@ router.get(
   getDashboardSummary,
 )
 
-/** Alias for Step 51 cards naming — same payload as /summary. */
 router.get(
   '/cards',
   validate({ query: dashboardSummaryQuerySchema }),
   getDashboardSummary,
+)
+
+router.get(
+  '/pnl',
+  validate({ query: dashboardReportRangeQuerySchema }),
+  getDashboardPnl,
+)
+
+router.get(
+  '/balance-sheet',
+  validate({ query: dashboardReportRangeQuerySchema }),
+  getDashboardBalanceSheet,
 )
 
 export default router

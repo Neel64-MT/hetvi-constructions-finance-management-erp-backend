@@ -161,6 +161,11 @@ export class NotificationService {
     return this.mapNotification(updated)
   }
 
+  async markAllRead(userId: string) {
+    const result = await notificationRepository.markAllReadForUser(userId)
+    return { count: result.count }
+  }
+
   async unreadCount(userId: string) {
     const count = await notificationRepository.countUnread(userId)
     return { count }

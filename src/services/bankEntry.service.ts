@@ -9,6 +9,7 @@ import {
 import { logFinanceAudit } from '../shared/audit/auditFinance.js'
 import { NotFoundError, ConflictError } from '../shared/exceptions/AppError.js'
 import { mapBankEntry } from '../shared/finance/ledgerDto.js'
+import { buildBankEntryOrderBy } from '../shared/finance/ledgerOrderBy.js'
 import { parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
 import { bankOperationToEntry, DEFAULT_CAPEX } from '../shared/finance/operations.js'
 import { paginatedResult } from '../shared/utils/index.js'
@@ -127,13 +128,13 @@ export class BankEntryService {
       const rows = await prisma.bankEntry.findMany({
         where,
         take: 10_000,
-        orderBy: { [query.sortBy]: query.sortOrder },
+        orderBy: buildBankEntryOrderBy(query.sortBy, query.sortOrder),
         include: bankEntryInclude,
       })
       return exportLedgerEntriesCsv(rows.map(mapBankEntry), 'bank-entries', 'Bank Entries')
     }
     const skip = (query.page - 1) * query.limit
-    const orderBy = { [query.sortBy]: query.sortOrder }
+    const orderBy = buildBankEntryOrderBy(query.sortBy, query.sortOrder)
     const [rows, total] = await bankEntryRepository.list(where, skip, query.limit, orderBy)
     let summaryCurrent: number | undefined
     if (query.bankId) {
