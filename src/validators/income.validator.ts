@@ -24,8 +24,6 @@ const incomeBodyBase = z
     amount: amountSchema,
     paymentSource: paymentSourceSchema,
     bankId: z.string().uuid().optional(),
-    categoryId: z.string().uuid().optional(),
-    subCategoryId: z.string().uuid().optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
     reference: referenceSchema,

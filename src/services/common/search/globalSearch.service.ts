@@ -150,6 +150,34 @@ function ensureDefaultSearchTypes(): void {
   })
 
   registerSearchType({
+    type: 'partners',
+    requiredPermission: PERMISSIONS.MASTERS_READ,
+    search: async (q, limit) => {
+      const rows = await prisma.partner.findMany({
+        where: {
+          deletedAt: null,
+          OR: [
+            { name: { contains: q, mode: 'insensitive' } },
+            { contactPerson: { contains: q, mode: 'insensitive' } },
+            { mobile: { contains: q, mode: 'insensitive' } },
+            { email: { contains: q, mode: 'insensitive' } },
+          ],
+        },
+        take: limit,
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, contactPerson: true, status: true },
+      })
+      return rows.map((r) => ({
+        type: 'partners',
+        id: r.id,
+        title: r.name,
+        subtitle: r.contactPerson ?? undefined,
+        status: r.status,
+      }))
+    },
+  })
+
+  registerSearchType({
     type: 'bills',
     requiredPermission: PERMISSIONS.BILLS_READ,
     search: async (q, limit) => {

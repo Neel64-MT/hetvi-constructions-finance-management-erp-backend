@@ -21,6 +21,7 @@ export type MasterLookupsBundle = {
   secondarySites: Array<LookupItem & { siteId: string }>
   vendors: LookupItem[]
   employees: LookupItem[]
+  partners: LookupItem[]
   roles: Array<{ id: string; code: string; name: string; isActive: boolean }>
 }
 
@@ -104,7 +105,7 @@ export class LookupsService {
     const hit = await cache.get<MasterLookupsBundle>(CACHE_KEYS.lookupsMasters)
     if (hit) return hit
 
-    const [banks, districts, agencies, categories, subCategories, sites, secondarySites, vendors, employees, roles] =
+    const [banks, districts, agencies, categories, subCategories, sites, secondarySites, vendors, employees, partners, roles] =
       await Promise.all([
       prisma.bank.findMany({
         where: active,
@@ -135,6 +136,11 @@ export class LookupsService {
       loadLookupSecondarySites(),
       loadLookupVendors(),
       loadLookupEmployees(),
+      prisma.partner.findMany({
+        where: active,
+        select: { id: true, name: true, status: true },
+        orderBy: { name: 'asc' },
+      }),
       prisma.role.findMany({
         where: { deletedAt: null, isActive: true },
         select: { id: true, code: true, name: true, isActive: true },
@@ -152,6 +158,7 @@ export class LookupsService {
       secondarySites,
       vendors,
       employees,
+      partners,
       roles,
     }
     await cache.set(CACHE_KEYS.lookupsMasters, bundle, defaultTtlMs())

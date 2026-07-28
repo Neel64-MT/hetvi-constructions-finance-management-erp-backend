@@ -30,6 +30,7 @@ import {
   validateActiveBank,
   validateAgencyDistrict,
   validateCategoryPair,
+  categoryFieldsForFlow,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
 import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
@@ -166,7 +167,8 @@ export class BankEntryService {
   async create(body: CreateBankEntryBody, req: Request) {
     const mapped = bankOperationToEntry(body.operation)
     await validateActiveBank(body.bankId)
-    await validateCategoryPair(body.categoryId, body.subCategoryId)
+    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryId)
+    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
     const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
     const amount = round2(body.amount)
     const createdById = req.user?.id
@@ -187,8 +189,8 @@ export class BankEntryService {
           entryClass: mapped.entryClass,
           flowType: mapped.flowType,
           bank: { connect: { id: body.bankId } },
-          category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
-          subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+          category: categories.categoryId ? { connect: { id: categories.categoryId } } : undefined,
+          subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
           reference: body.reference?.trim() || null,
@@ -228,10 +230,12 @@ export class BankEntryService {
     const mapped = bankOperationToEntry(operation)
     const bankId = body.bankId ?? current.bankId
     await validateActiveBank(bankId)
-    await validateCategoryPair(
+    const categories = categoryFieldsForFlow(
+      mapped.flowType,
       body.categoryId !== undefined ? body.categoryId : current.categoryId,
       body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
     )
+    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
     const geo = await validateAgencyDistrict(
       body.agencyId !== undefined ? body.agencyId : current.agencyId,
       body.districtId !== undefined ? body.districtId : current.districtId,
@@ -261,16 +265,20 @@ export class BankEntryService {
           flowType: mapped.flowType,
           amount,
           ...(body.bankId !== undefined ? { bank: { connect: { id: bankId } } } : {}),
-          category: body.categoryId
-            ? { connect: { id: body.categoryId } }
-            : body.categoryId === null
+          category: categories.categoryId
+            ? { connect: { id: categories.categoryId } }
+            : mapped.flowType === 'income'
               ? { disconnect: true }
-              : undefined,
-          subCategory: body.subCategoryId
-            ? { connect: { id: body.subCategoryId } }
-            : body.subCategoryId === null
+              : body.categoryId === null
+                ? { disconnect: true }
+                : undefined,
+          subCategory: categories.subCategoryId
+            ? { connect: { id: categories.subCategoryId } }
+            : mapped.flowType === 'income'
               ? { disconnect: true }
-              : undefined,
+              : body.subCategoryId === null
+                ? { disconnect: true }
+                : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
           district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
           ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),

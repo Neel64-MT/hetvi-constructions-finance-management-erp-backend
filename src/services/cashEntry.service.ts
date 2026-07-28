@@ -28,6 +28,7 @@ import {
   assertManualSource,
   validateAgencyDistrict,
   validateCategoryPair,
+  categoryFieldsForFlow,
   validateSiteRefPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
@@ -97,6 +98,7 @@ export class CashEntryService {
   ) {
     const mapped = cashOperationToEntry(body.operation)
     const amount = round2(body.amount)
+    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryId)
     return cashEntryRepository.create(
       {
         date: parseDateOnly(body.date),
@@ -105,8 +107,8 @@ export class CashEntryService {
         amount,
         entryClass: mapped.entryClass,
         flowType: mapped.flowType,
-        category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
-        subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+        category: categories.categoryId ? { connect: { id: categories.categoryId } } : undefined,
+        subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
         site: body.siteId ? { connect: { id: body.siteId } } : undefined,
         refSite: body.refSiteId ? { connect: { id: body.refSiteId } } : undefined,
         vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
@@ -168,7 +170,8 @@ export class CashEntryService {
     const mapped = cashOperationToEntry(body.operation)
     const entryType =
       body.operation === 'adjustment' ? body.entryType! : mapped.entryType
-    await validateCategoryPair(body.categoryId, body.subCategoryId)
+    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryId)
+    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
     await validateSiteRefPair(body.siteId, body.refSiteId)
     const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
     const amount = round2(body.amount)
@@ -189,8 +192,8 @@ export class CashEntryService {
           amount,
           entryClass: mapped.entryClass,
           flowType: mapped.flowType,
-          category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
-          subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+          category: categories.categoryId ? { connect: { id: categories.categoryId } } : undefined,
+          subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
           site: body.siteId ? { connect: { id: body.siteId } } : undefined,
@@ -237,10 +240,12 @@ export class CashEntryService {
       operation === 'adjustment'
         ? (body.entryType ?? current.entryType)
         : mapped.entryType
-    await validateCategoryPair(
+    const categories = categoryFieldsForFlow(
+      mapped.flowType,
       body.categoryId !== undefined ? body.categoryId : current.categoryId,
       body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
     )
+    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
     await validateSiteRefPair(
       body.siteId !== undefined ? body.siteId : current.siteId,
       body.refSiteId !== undefined ? body.refSiteId : current.refSiteId,
@@ -269,16 +274,20 @@ export class CashEntryService {
           entryClass: mapped.entryClass,
           flowType: mapped.flowType,
           amount,
-          category: body.categoryId
-            ? { connect: { id: body.categoryId } }
-            : body.categoryId === null
+          category: categories.categoryId
+            ? { connect: { id: categories.categoryId } }
+            : mapped.flowType === 'income'
               ? { disconnect: true }
-              : undefined,
-          subCategory: body.subCategoryId
-            ? { connect: { id: body.subCategoryId } }
-            : body.subCategoryId === null
+              : body.categoryId === null
+                ? { disconnect: true }
+                : undefined,
+          subCategory: categories.subCategoryId
+            ? { connect: { id: categories.subCategoryId } }
+            : mapped.flowType === 'income'
               ? { disconnect: true }
-              : undefined,
+              : body.subCategoryId === null
+                ? { disconnect: true }
+                : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
           district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
           site: body.siteId ? { connect: { id: body.siteId } } : body.siteId === null ? { disconnect: true } : undefined,

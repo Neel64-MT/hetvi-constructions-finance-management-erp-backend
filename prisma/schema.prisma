@@ -235,6 +235,30 @@ model Category {
   @@map("categories")
 }
 
+model Partner {
+  id            String       @id @default(uuid()) @db.Uuid
+  name          String       @db.VarChar(255)
+  contactPerson String?      @map("contact_person") @db.VarChar(255)
+  mobile        String?      @db.VarChar(32)
+  email         String?      @db.VarChar(255)
+  gstNumber     String?      @map("gst_number") @db.VarChar(15)
+  panNumber     String?      @map("pan_number") @db.VarChar(10)
+  address       String?      @db.Text
+  city          String?      @db.VarChar(128)
+  state         String?      @db.VarChar(128)
+  pincode       String?      @db.VarChar(16)
+  notes         String?      @db.Text
+  status        EntityStatus @default(active)
+  deletedAt     DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status], map: "partners_status_idx")
+  @@index([name], map: "partners_name_idx")
+  @@index([deletedAt, status], map: "partners_deleted_status_idx")
+  @@map("partners")
+}
+
 model SubCategory {
   id         String       @id @default(uuid()) @db.Uuid
   categoryId String       @map("category_id") @db.Uuid

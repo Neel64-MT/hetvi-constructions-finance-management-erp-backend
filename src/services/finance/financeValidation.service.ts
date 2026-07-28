@@ -12,6 +12,16 @@ export async function assertManualSource(source: string): Promise<void> {
   }
 }
 
+/** Income entries do not use category/subcategory — force null regardless of payload. */
+export function categoryFieldsForFlow(
+  flowType: 'income' | 'expense' | null | undefined,
+  categoryId?: string | null,
+  subCategoryId?: string | null,
+): { categoryId: string | null; subCategoryId: string | null } {
+  if (flowType === 'income') return { categoryId: null, subCategoryId: null }
+  return { categoryId: categoryId ?? null, subCategoryId: subCategoryId ?? null }
+}
+
 export async function validateCategoryPair(
   categoryId: string | null | undefined,
   subCategoryId: string | null | undefined,

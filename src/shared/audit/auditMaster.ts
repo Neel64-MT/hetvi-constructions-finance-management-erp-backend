@@ -13,6 +13,7 @@ const LOOKUP_RESOURCE_TYPES = new Set([
   'subCategory',
   'bank',
   'role',
+  'partner',
 ])
 
 export async function logMasterAudit(
