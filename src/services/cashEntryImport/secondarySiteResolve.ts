@@ -25,6 +25,8 @@ export type SecondarySiteLookupMaps = {
   secondarySitesByMainAndName: Map<string, string>
   secondarySitesByMainNameAndRefName: Map<string, string>
   secondarySiteAliasesByName: Map<string, string>
+  /** Unique reference-site name → { id, siteId }. Ambiguous names omitted. */
+  secondarySitesByNameOnly: Map<string, { id: string; siteId: string }>
 }
 
 async function loadSecondarySites(): Promise<SecondarySiteRow[]> {
@@ -83,6 +85,7 @@ export function buildSecondarySiteLookupMaps(
 ): SecondarySiteLookupMaps {
   const secondarySitesByMainAndName = new Map<string, string>()
   const secondarySitesByMainNameAndRefName = new Map<string, string>()
+  const nameCounts = new Map<string, { id: string; siteId: string; count: number }>()
 
   for (const row of secondarySites) {
     secondarySitesByMainAndName.set(`${row.siteId}::${norm(row.name)}`, row.id)
@@ -92,6 +95,30 @@ export function buildSecondarySiteLookupMaps(
         row.id,
       )
     }
+    const nameKey = norm(row.name)
+    const existing = nameCounts.get(nameKey)
+    if (!existing) {
+      nameCounts.set(nameKey, { id: row.id, siteId: row.siteId, count: 1 })
+    } else {
+      existing.count += 1
+    }
+  }
+
+  const secondarySitesByNameOnly = new Map<string, { id: string; siteId: string }>()
+  for (const [nameKey, row] of nameCounts) {
+    if (row.count === 1) {
+      secondarySitesByNameOnly.set(nameKey, { id: row.id, siteId: row.siteId })
+    }
+  }
+  const byId = new Map(secondarySites.map((row) => [row.id, row]))
+  for (const aliasRow of secondarySiteAliases) {
+    const target = byId.get(aliasRow.secondarySiteId)
+    if (target) {
+      secondarySitesByNameOnly.set(norm(aliasRow.alias), {
+        id: target.id,
+        siteId: target.siteId,
+      })
+    }
   }
 
   return {
@@ -100,6 +127,7 @@ export function buildSecondarySiteLookupMaps(
     secondarySiteAliasesByName: new Map(
       secondarySiteAliases.map((a) => [a.alias.toLowerCase(), a.secondarySiteId]),
     ),
+    secondarySitesByNameOnly,
   }
 }
 

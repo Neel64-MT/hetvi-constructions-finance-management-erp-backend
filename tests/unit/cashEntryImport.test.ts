@@ -25,6 +25,7 @@ function masters(partial?: Partial<CashMasterLookupMaps>): CashMasterLookupMaps 
     secondarySitesByMainAndName: new Map(),
     secondarySitesByMainNameAndRefName: new Map(),
     secondarySiteAliasesByName: new Map(),
+    secondarySitesByNameOnly: new Map(),
     vendorsByName: new Map([['summit infra', { id: 'vendor-1', name: 'Summit Infra' }]]),
     employeesByName: new Map([['anil', { id: 'emp-1', name: 'Anil' }]]),
     siteAliasesByName: new Map(),
@@ -117,16 +118,62 @@ describe('cash import classify', () => {
     }
   })
 
-  it('resolves main site and secondary site from Site Name and Ref columns', () => {
+  it('resolves site from Site Name only; Ref maps to employee not secondary site', () => {
     const outcome = classifyCashSheet1Row(
       raw(4, {
         ...baseCells,
         Site: 'Meerut',
-        Ref: 'Office',
+        Ref: 'Hiteshbhai',
+        Paymentor: '',
       }),
       masters({
         sitesByName: new Map([['meerut', { id: 'site-meerut', name: 'Meerut' }]]),
-        secondarySitesByMainNameAndRefName: new Map([['meerut::office', 'sec-meerut-office']]),
+        employeesByName: new Map([['hiteshbhai', { id: 'emp-hitesh', name: 'Hiteshbhai' }]]),
+        secondarySitesByMainNameAndRefName: new Map([['meerut::hiteshbhai', 'sec-should-not-use']]),
+      }),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') {
+      expect(outcome.value.siteId).toBe('site-meerut')
+      expect(outcome.value.refSiteId).toBeUndefined()
+      expect(outcome.value.paymentByEmployeeId).toBe('emp-hitesh')
+    }
+  })
+
+  it('keeps hyphenated Site Name whole (Amethi-2) and does not invent reference site 2', () => {
+    const outcome = classifyCashSheet1Row(
+      raw(4, {
+        ...baseCells,
+        Site: 'Amethi-2',
+        Ref: 'Hiteshbhai',
+      }),
+      masters({
+        sitesByName: new Map([['amethi-2', { id: 'site-amethi-2', name: 'Amethi-2' }]]),
+        employeesByName: new Map([['hiteshbhai', { id: 'emp-hitesh', name: 'Hiteshbhai' }]]),
+      }),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') {
+      expect(outcome.value.siteId).toBe('site-amethi-2')
+      expect(outcome.value.refSiteId).toBeUndefined()
+      expect(outcome.value.paymentByEmployeeId).toBe('emp-hitesh')
+    }
+  })
+
+  it('resolves Site Name against reference site when not a main site', () => {
+    const outcome = classifyCashSheet1Row(
+      raw(4, {
+        ...baseCells,
+        Site: 'Office',
+        Ref: 'Hiteshbhai',
+      }),
+      masters({
+        secondarySitesByNameOnly: new Map([
+          ['office', { id: 'sec-meerut-office', siteId: 'site-meerut' }],
+        ]),
+        employeesByName: new Map([['hiteshbhai', { id: 'emp-hitesh', name: 'Hiteshbhai' }]]),
       }),
       new Set(),
     )
@@ -134,18 +181,24 @@ describe('cash import classify', () => {
     if (outcome.kind === 'ok') {
       expect(outcome.value.siteId).toBe('site-meerut')
       expect(outcome.value.refSiteId).toBe('sec-meerut-office')
+      expect(outcome.value.paymentByEmployeeId).toBe('emp-hitesh')
     }
   })
 
-  it('uses main site only when Ref matches Site Name', () => {
+  it('prefers Paymentor over Ref when both resolve to employees', () => {
     const outcome = classifyCashSheet1Row(
       raw(4, {
         ...baseCells,
         Site: 'Hiteshbhai',
         Ref: 'Hiteshbhai',
+        Paymentor: 'Tarangbhai',
       }),
       masters({
         sitesByName: new Map([['hiteshbhai', { id: 'site-hitesh', name: 'Hiteshbhai' }]]),
+        employeesByName: new Map([
+          ['hiteshbhai', { id: 'emp-hitesh', name: 'Hiteshbhai' }],
+          ['tarangbhai', { id: 'emp-tarang', name: 'Tarangbhai' }],
+        ]),
       }),
       new Set(),
     )
@@ -153,6 +206,7 @@ describe('cash import classify', () => {
     if (outcome.kind === 'ok') {
       expect(outcome.value.siteId).toBe('site-hitesh')
       expect(outcome.value.refSiteId).toBeUndefined()
+      expect(outcome.value.paymentByEmployeeId).toBe('emp-tarang')
     }
   })
 

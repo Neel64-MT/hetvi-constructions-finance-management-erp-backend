@@ -8,7 +8,6 @@ import {
 } from '../common/import/siteComposite.js'
 import {
   loadSecondarySiteMaps,
-  resolveSecondarySiteId,
 } from './secondarySiteResolve.js'
 
 export { siteResolutionAlias } from '../common/import/siteComposite.js'
@@ -22,6 +21,7 @@ export type CashMasterLookupMaps = {
   secondarySitesByMainAndName: Map<string, string>
   secondarySitesByMainNameAndRefName: Map<string, string>
   secondarySiteAliasesByName: Map<string, string>
+  secondarySitesByNameOnly: Map<string, { id: string; siteId: string }>
   vendorsByName: Map<string, { id: string; name: string }>
   employeesByName: Map<string, { id: string; name: string }>
   siteAliasesByName: Map<string, string>
@@ -244,37 +244,49 @@ export function resolveSiteId(maps: CashMasterLookupMaps, rawName: string): stri
   return maps.sitesByName.get(key)?.id
 }
 
-/** Site Name = main site; Ref column = secondary site (when different from main). */
+/**
+ * Resolve Excel Site Name as a single label (never split "Amethi-2" into Amethi + 2).
+ * Checks Site master first, then Reference Site master (by name or alias).
+ * Ref column is Employee — not used here.
+ */
 export function resolveCashEntrySites(
   maps: CashMasterLookupMaps,
-  mainRaw: string,
-  refRaw: string,
+  siteNameRaw: string,
 ): { siteId?: string; refSiteId?: string } {
-  const main = mainRaw.trim()
-  const ref = refRaw.trim()
+  const siteName = siteNameRaw.trim()
+  if (!siteName) return {}
 
-  const siteId = main ? resolveSiteId(maps, main) : undefined
+  const siteId = resolveSiteId(maps, siteName)
+  if (siteId) return { siteId, refSiteId: undefined }
 
-  if (!ref || (main && norm(main) === norm(ref))) {
-    return { siteId, refSiteId: undefined }
+  const secondary = maps.secondarySitesByNameOnly.get(norm(siteName))
+  if (secondary) {
+    return { siteId: secondary.siteId, refSiteId: secondary.id }
   }
 
-  const refSiteId = resolveSecondarySiteId(maps, {
-    mainSiteId: siteId,
-    mainSiteName: main || undefined,
-    refName: ref,
-  })
-
-  return { siteId, refSiteId }
+  return {}
 }
 
+/** @deprecated Prefer resolveCashEntrySites(siteName) — Ref is not a site column. */
 export function resolveSiteFromMainAndRef(
   maps: CashMasterLookupMaps,
-  mainRaw: string,
+  siteNameRaw: string,
+  _ignoredRefRaw?: string,
+): string | undefined {
+  const { siteId, refSiteId } = resolveCashEntrySites(maps, siteNameRaw)
+  return refSiteId ?? siteId
+}
+
+/**
+ * Paymentor preferred; Ref fills in when Paymentor is empty or unresolved.
+ * Both columns use the Employee master.
+ */
+export function resolveCashEntryEmployeeId(
+  maps: CashMasterLookupMaps,
+  paymentorRaw: string,
   refRaw: string,
 ): string | undefined {
-  const { siteId, refSiteId } = resolveCashEntrySites(maps, mainRaw, refRaw)
-  return refSiteId ?? siteId
+  return resolveEmployeeId(maps, paymentorRaw) ?? resolveEmployeeId(maps, refRaw)
 }
 
 export function resolveVendorId(maps: CashMasterLookupMaps, rawName: string): string | undefined {

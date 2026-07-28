@@ -18,7 +18,6 @@ import { type QueueJob } from '../common/queue/jobQueue.js'
 import { localStorageProvider } from '../common/storage/localStorageProvider.js'
 import { mapCashImportJobDto } from './jobDto.js'
 import { loadCashMasterMaps } from './masterResolve.js'
-import { siteResolutionAlias } from '../common/import/siteComposite.js'
 import { readCashSheet1Workbook } from './reader.js'
 import {
   buildCashCombinedImportLog,
@@ -66,26 +65,26 @@ function collectUnresolvedMasters(
   item: ValidatedCashImportRow,
   mapped: ReturnType<typeof mapRawToCashSheet1>,
   sites: Map<string, UnresolvedMasterAlias>,
-  secondarySites: Map<string, UnresolvedMasterAlias>,
+  _secondarySites: Map<string, UnresolvedMasterAlias>,
   vendors: Map<string, UnresolvedMasterAlias>,
   employees: Map<string, UnresolvedMasterAlias>,
 ): void {
-  if (mapped.siteName.trim() && !item.siteId) {
-    bumpUnresolved(sites, mapped.siteName.trim(), item.excelRow)
-  }
-  const refAlias = siteResolutionAlias(mapped.siteName, mapped.ref)
-  if (
-    mapped.ref.trim() &&
-    mapped.siteName.trim().toLowerCase() !== mapped.ref.trim().toLowerCase() &&
-    !item.refSiteId
-  ) {
-    bumpUnresolved(secondarySites, refAlias, item.excelRow)
+  const siteName = mapped.siteName.trim()
+  // Site Name is one whole label. Only map-masters if missing from both Site and Reference Site.
+  if (siteName && !item.siteId && !item.refSiteId) {
+    bumpUnresolved(sites, siteName, item.excelRow)
   }
   if (mapped.contractor.trim() && !item.vendorId) {
     bumpUnresolved(vendors, mapped.contractor, item.excelRow)
   }
-  if (mapped.paymentor.trim() && !item.paymentByEmployeeId) {
-    bumpUnresolved(employees, mapped.paymentor, item.excelRow)
+  // Ref and Paymentor are both Employee masters.
+  if (!item.paymentByEmployeeId) {
+    if (mapped.paymentor.trim()) {
+      bumpUnresolved(employees, mapped.paymentor.trim(), item.excelRow)
+    }
+    if (mapped.ref.trim()) {
+      bumpUnresolved(employees, mapped.ref.trim(), item.excelRow)
+    }
   }
 }
 
@@ -477,7 +476,7 @@ export async function processCashEntryImport(job: QueueJob): Promise<void> {
               operation: item.operation,
               siteName: item.raw['Site Name'] ?? item.raw.Site ?? '',
               vendorName: item.raw.Contractor ?? '',
-              employeeName: item.raw.Paymentor ?? '',
+              employeeName: item.raw.Paymentor || item.raw.Ref || '',
               entryId: created.id,
             })
             await importJobRepository.createRows(

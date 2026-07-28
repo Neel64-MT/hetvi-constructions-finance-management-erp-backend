@@ -37,9 +37,9 @@ export const CASH_SHEET1_IGNORED_STORAGE_COLUMNS = [
 export const CASH_SHEET1_MAPPING_WARNINGS = [
   'Ch No. and Bank Type are not stored on CashEntry',
   'Sr.No is used only for in-file uniqueness; duplicate Sr.No aborts the job',
+  'Site Name maps to Site or Reference Site (whole value, e.g. Amethi-2 stays Amethi-2)',
+  'Ref maps to Employee (same master as Paymentor)',
   'Contractor maps to Vendor; Paymentor maps to Employee',
-  'Site Name = main site; Ref = secondary site from Secondary Site master',
-  'When Ref differs from Site Name, both are stored as siteId + refSiteId',
 ] as const
 
 export type UnresolvedMasterAlias = {

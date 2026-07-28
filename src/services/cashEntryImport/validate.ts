@@ -6,8 +6,8 @@ import {
 import { checkSrNoDuplicates } from '../bankEntryImport/validate.js'
 import { mapRawToCashSheet1 } from './mapping.js'
 import {
+  resolveCashEntryEmployeeId,
   resolveCashEntrySites,
-  resolveEmployeeId,
   resolveVendorId,
   type CashMasterLookupMaps,
 } from './masterResolve.js'
@@ -130,9 +130,9 @@ export function classifyCashSheet1Row(
     }
   }
 
-  const { siteId, refSiteId } = resolveCashEntrySites(masters, mapped.siteName, mapped.ref)
+  const { siteId, refSiteId } = resolveCashEntrySites(masters, mapped.siteName)
   const vendorId = resolveVendorId(masters, mapped.contractor)
-  const paymentByEmployeeId = resolveEmployeeId(masters, mapped.paymentor)
+  const paymentByEmployeeId = resolveCashEntryEmployeeId(masters, mapped.paymentor, mapped.ref)
 
   const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
   const capexOpex = normalizeCapexOpex(mapped.capOp)
