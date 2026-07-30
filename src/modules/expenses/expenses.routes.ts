@@ -1,8 +1,10 @@
 import { Router } from 'express'
 import {
   createExpense,
+  createExpenseRefund,
   deleteExpense,
   getExpense,
+  listExpenseRefunds,
   listExpenses,
   updateExpense,
 } from '../../controllers/expense.controller.js'
@@ -15,6 +17,7 @@ import {
   listExpenseQuerySchema,
   updateExpenseBodySchema,
 } from '../../validators/expense.validator.js'
+import { createRefundBodySchema } from '../../validators/refund.validator.js'
 import { uuidParamSchema } from '../../validators/common.validator.js'
 
 const router = Router()
@@ -50,6 +53,18 @@ router.delete(
   requirePermissions(PERMISSIONS.FINANCE_WRITE),
   validate({ params: uuidParamSchema }),
   deleteExpense,
+)
+router.post(
+  '/:id/refunds',
+  requirePermissions(PERMISSIONS.FINANCE_WRITE),
+  validate({ params: uuidParamSchema, body: createRefundBodySchema }),
+  createExpenseRefund,
+)
+router.get(
+  '/:id/refunds',
+  requirePermissions(PERMISSIONS.FINANCE_READ),
+  validate({ params: uuidParamSchema }),
+  listExpenseRefunds,
 )
 
 export default router

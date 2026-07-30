@@ -11,23 +11,40 @@ export interface BillMath {
 
 /**
  * Bill calculation rules (must match frontend/src/lib/calc.ts):
- *  - GST is ALWAYS on the full net amount, never after commission.
- *  - Total = net + GST (what we pay the party).
- *  - Commission and TDS both reduce the due amount, computed on net.
+ *  - Net base: commission first, then GST and TDS on net − commission.
+ *  - Total base: GST on net, commission on total, TDS on net.
+ *  - Total = net + calculated GST.
+ *  - Receivable = Total − commission − TDS.
  */
 export function computeBill(input: {
   netAmount: number
   gstPercent: number
   commissionPercent: number
   tdsPercent: number
+  commissionBase?: 'net' | 'total'
 }): BillMath {
   const net = round2(input.netAmount || 0)
-  const gstAmount = round2((net * (input.gstPercent || 0)) / 100)
+  const commissionBase = input.commissionBase === 'net' ? 'net' : 'total'
+  const commissionRate = input.commissionPercent || 0
+  const gstRate = input.gstPercent || 0
+  const netCommission = round2((net * commissionRate) / 100)
+  const afterCommission = commissionBase === 'net' ? round2(net - netCommission) : net
+  const gstAmount = round2((afterCommission * gstRate) / 100)
   const totalAmount = round2(net + gstAmount)
-  const commissionAmount = round2((net * (input.commissionPercent || 0)) / 100)
-  const tdsAmount = round2((net * (input.tdsPercent || 0)) / 100)
-  const initialDueAmount = round2(net - commissionAmount - tdsAmount)
+  const commissionAmount = commissionBase === 'net'
+    ? netCommission
+    : round2((totalAmount * commissionRate) / 100)
+  const tdsBase = commissionBase === 'net' ? afterCommission : net
+  const tdsAmount = round2((tdsBase * (input.tdsPercent || 0)) / 100)
+  const initialDueAmount = round2(totalAmount - commissionAmount - tdsAmount)
   return { gstAmount, totalAmount, commissionAmount, tdsAmount, initialDueAmount }
+}
+
+/** Derive net (purchase) from GST-inclusive total. */
+export function netFromInclusiveTotal(totalAmount: number, gstPercent: number): number {
+  const rate = gstPercent || 0
+  if (rate <= 0) return round2(totalAmount)
+  return round2(totalAmount / (1 + rate / 100))
 }
 
 export function billStatusFor(initialDue: number, remaining: number): BillStatus {

@@ -23,6 +23,10 @@ export const listLoansQuerySchema = paginationSchema
       (v) => (v === '' || v === undefined ? undefined : v),
       z.string().uuid().optional(),
     ),
+    vendorId: z.preprocess(
+      (v) => (v === '' || v === undefined ? undefined : v),
+      z.string().uuid().optional(),
+    ),
     lenderBankId: z.preprocess(
       (v) => (v === '' || v === undefined ? undefined : v),
       z.string().uuid().optional(),
@@ -50,6 +54,7 @@ function refineCounterpartyAndFunding(
     partyType?: 'bank' | 'individual' | 'company'
     lenderBankId?: string | null
     agencyId?: string | null
+    vendorId?: string | null
     fundingMode?: 'bank' | 'cash'
     fundingBankId?: string | null
     loanDate?: string
@@ -66,10 +71,14 @@ function refineCounterpartyAndFunding(
       path: ['lenderBankId'],
     })
   }
-  if (
-    (val.partyType === 'individual' || val.partyType === 'company') &&
-    !val.agencyId
-  ) {
+  if (val.partyType === 'individual' && !val.vendorId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Select a vendor',
+      path: ['vendorId'],
+    })
+  }
+  if (val.partyType === 'company' && !val.agencyId) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: 'Select a party (agency)',
@@ -98,6 +107,7 @@ const loanBodyBase = z
     partyType: loanPartyTypeSchema,
     lenderBankId: optionalUuid.optional(),
     agencyId: optionalUuid.optional(),
+    vendorId: optionalUuid.optional(),
     title: z.string().trim().min(1).max(512),
     principalAmount: z.coerce.number().finite().positive('Principal amount must be greater than 0'),
     interestType: interestTypeSchema.optional().default('none'),
@@ -148,10 +158,14 @@ export const updateLoanBodySchema = loanBodyBase
         path: ['lenderBankId'],
       })
     }
-    if (
-      (val.partyType === 'individual' || val.partyType === 'company') &&
-      val.agencyId === null
-    ) {
+    if (val.partyType === 'individual' && val.vendorId === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Select a vendor',
+        path: ['vendorId'],
+      })
+    }
+    if (val.partyType === 'company' && val.agencyId === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Select a party (agency)',

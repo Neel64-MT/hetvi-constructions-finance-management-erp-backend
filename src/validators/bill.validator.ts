@@ -5,6 +5,7 @@ import { dateOnlySchema } from './finance.validator.js'
 export const billDirectionSchema = z.enum(['inward', 'outward'])
 export const billKindSchema = z.enum(['purchase', 'service'])
 export const billStatusSchema = z.enum(['open', 'partial', 'closed'])
+export const commissionBaseSchema = z.enum(['net', 'total'])
 
 const percentSchema = z.coerce.number().finite().min(0)
 
@@ -18,6 +19,7 @@ export const listBillsQuerySchema = paginationSchema
     toDate: dateOnlySchema.optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
+    siteName: z.string().trim().min(1).max(255).optional(),
     billKind: billKindSchema.optional(),
     status: billStatusSchema.optional(),
     sortBy: z.enum(['date', 'createdAt', 'billNumber', 'netAmount', 'remainingAmount']).default('date'),
@@ -38,8 +40,10 @@ const billBodyBase = z
     netAmount: z.coerce.number().finite().positive('Net amount must be greater than zero'),
     gstPercent: percentSchema.optional().default(0),
     commissionPercent: percentSchema.optional().default(0),
+    commissionBase: commissionBaseSchema.optional().default('total'),
     tdsPercent: percentSchema.optional().default(0),
     billKind: billKindSchema,
+    refundApply: z.boolean().optional().default(false),
     notes: z.string().trim().max(4000).nullable().optional(),
     // Optional client-derived amounts for tolerance check
     gstAmount: optionalMoneySchema,
@@ -50,15 +54,7 @@ const billBodyBase = z
   })
   .strict()
 
-export const createBillBodySchema = billBodyBase.superRefine((val, ctx) => {
-  if (val.billKind === 'purchase' && (val.tdsPercent ?? 0) > 0) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'TDS is only allowed for service bills',
-      path: ['tdsPercent'],
-    })
-  }
-})
+export const createBillBodySchema = billBodyBase
 
 export const updateBillBodySchema = billBodyBase
   .partial()
@@ -67,15 +63,6 @@ export const updateBillBodySchema = billBodyBase
     netAmount: z.coerce.number().finite().positive('Net amount must be greater than zero').optional(),
   })
   .strict()
-  .superRefine((val, ctx) => {
-    if (val.billKind === 'purchase' && val.tdsPercent !== undefined && val.tdsPercent > 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'TDS is only allowed for service bills',
-        path: ['tdsPercent'],
-      })
-    }
-  })
 
 export type ListBillsQuery = z.infer<typeof listBillsQuerySchema>
 export type CreateBillBody = z.infer<typeof createBillBodySchema>

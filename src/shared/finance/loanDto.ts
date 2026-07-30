@@ -38,6 +38,8 @@ export interface LoanDto {
   lenderBankName?: string
   agencyId?: string | null
   agencyName?: string
+  vendorId?: string | null
+  vendorName?: string
   title: string
   principalAmount: number
   interestType: 'none' | 'simple' | 'compound'
@@ -105,6 +107,8 @@ export function mapLoan(
     lenderBankName: row.lenderBank?.name,
     agencyId: row.agencyId,
     agencyName: row.agency?.name,
+    vendorId: row.vendorId,
+    vendorName: row.vendor?.name,
     title: row.title,
     principalAmount: decimalToNumber(row.principalAmount),
     interestType: row.interestType,

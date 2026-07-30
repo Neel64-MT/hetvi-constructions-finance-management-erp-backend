@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { periodSummaryFromEntryTypeGroups } from '../../src/services/finance/periodSummary.js'
+import { OPERATING_LEDGER_FILTER, periodSummaryFromEntryTypeGroups } from '../../src/services/finance/periodSummary.js'
+
+describe('OPERATING_LEDGER_FILTER', () => {
+  it('filters to operating income/expense only', () => {
+    expect(OPERATING_LEDGER_FILTER.entryClass).toBe('operating')
+    expect(OPERATING_LEDGER_FILTER.flowType.in).toEqual(['income', 'expense'])
+  })
+})
 
 describe('periodSummaryFromEntryTypeGroups', () => {
   it('maps credit to income and debit to expense', () => {

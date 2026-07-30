@@ -63,3 +63,17 @@ export function isCashWithdrawalRow(party: string, particular: string, details: 
     blob.includes('cash wd')
   )
 }
+
+/** Skip Excel summary rows labelled "Total" with aggregate numbers (Bill/Bank/Cash registers). */
+export function isSummaryTotalRow(values: string[]): boolean {
+  const normalized = values.map((v) => v.trim().toLowerCase())
+  const hasTotalLabel = normalized.some((v) => v === 'total')
+  if (!hasTotalLabel) return false
+  const hasValidDate = values.some((v) => parseSheet1Date(v) !== null)
+  if (hasValidDate) return false
+  const numericCount = values.filter((v) => {
+    const n = parsePositiveAmount(v)
+    return n != null && n >= 100
+  }).length
+  return numericCount >= 2
+}

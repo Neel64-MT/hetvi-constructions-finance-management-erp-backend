@@ -1,7 +1,7 @@
 import type { Request } from 'express'
 import { bankEntryService } from './bankEntry.service.js'
 import { cashEntryService } from './cashEntry.service.js'
-import { NotFoundError } from '../shared/exceptions/AppError.js'
+import { NotFoundError, ConflictError } from '../shared/exceptions/AppError.js'
 import type {
   CreateExpenseBody,
   ListExpenseQuery,
@@ -12,6 +12,7 @@ import {
   listOperatingExpense,
   resolveRegisterTypeForExpense,
 } from './finance/expenseQuery.service.js'
+import { refundService } from './refund.service.js'
 
 export class ExpenseService {
   list(query: ListExpenseQuery) {
@@ -99,6 +100,10 @@ export class ExpenseService {
   async remove(id: string, req: Request) {
     const register = await resolveRegisterTypeForExpense(id)
     if (!register) throw new NotFoundError('Expense not found')
+    const hasRefunds = await refundService.hasRefunds(id, register)
+    if (hasRefunds) {
+      throw new ConflictError('Cannot delete expense with existing refunds')
+    }
     if (register === 'bank') await bankEntryService.remove(id, req)
     else await cashEntryService.remove(id, req)
   }

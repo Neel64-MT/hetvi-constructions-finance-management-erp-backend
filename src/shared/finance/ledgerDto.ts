@@ -14,6 +14,7 @@ export interface LedgerEntryDto {
   entryClass: string
   flowType: 'income' | 'expense' | null
   source: string
+  refundApply: boolean
   bankId?: string
   bankName?: string
   categoryId?: string
@@ -39,6 +40,11 @@ export interface LedgerEntryDto {
   previousBalance: number
   balanceAfter: number
   transferId?: string
+  refundOfEntryId?: string
+  refundedTotal?: number
+  remainingRefundable?: number
+  isFullyRefunded?: boolean
+  refundEligible?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -54,6 +60,7 @@ export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
     entryClass: row.entryClass,
     flowType: row.flowType,
     source: row.source,
+    refundApply: row.refundApply,
     bankId: row.bankId,
     bankName: row.bank.name,
     categoryId: row.categoryId ?? undefined,
@@ -71,6 +78,7 @@ export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
     previousBalance: decimalToNumber(row.previousBalance),
     balanceAfter: decimalToNumber(row.balanceAfter),
     transferId: row.transferId ?? undefined,
+    refundOfEntryId: row.refundOfEntryId ?? undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -87,6 +95,7 @@ export function mapCashEntry(row: CashEntryWithRelations): LedgerEntryDto {
     entryClass: row.entryClass,
     flowType: row.flowType,
     source: row.source,
+    refundApply: row.refundApply,
     categoryId: row.categoryId ?? undefined,
     categoryName: row.category?.name,
     subCategoryId: row.subCategoryId ?? undefined,
@@ -110,6 +119,7 @@ export function mapCashEntry(row: CashEntryWithRelations): LedgerEntryDto {
     previousBalance: decimalToNumber(row.previousBalance),
     balanceAfter: decimalToNumber(row.balanceAfter),
     transferId: row.transferId ?? undefined,
+    refundOfEntryId: row.refundOfEntryId ?? undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }

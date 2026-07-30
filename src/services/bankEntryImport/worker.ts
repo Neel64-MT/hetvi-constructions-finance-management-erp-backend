@@ -35,6 +35,7 @@ import {
   type ValidatedImportRow,
 } from './types.js'
 import { processCashEntryImport } from '../cashEntryImport/worker.js'
+import { processBillImport } from '../billImport/worker.js'
 
 function buildJobMapping(headers: string[]) {
   return {
@@ -543,11 +544,15 @@ export function ensureBankEntryImportWorker(): void {
       await processCashEntryImport(job)
       return
     }
+    if (resource === 'bills') {
+      await processBillImport(job)
+      return
+    }
     if (resource !== 'bank-entries') return
     await processBankEntryImport(job)
   })
   if (!workerRegistered) {
     workerRegistered = true
-    logger.info('Registered IMPORT_PROCESS worker for bank-entries and cash-entries')
+    logger.info('Registered IMPORT_PROCESS worker for bank-entries, cash-entries, and bills')
   }
 }

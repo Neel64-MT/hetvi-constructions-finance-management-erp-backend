@@ -9,6 +9,7 @@ import {
 import {
   loadSecondarySiteMaps,
 } from './secondarySiteResolve.js'
+import { invalidateLookupsCache } from '../common/cache/index.js'
 
 export { siteResolutionAlias } from '../common/import/siteComposite.js'
 
@@ -516,7 +517,9 @@ export async function createVendor(name: string) {
   if (!trimmed) throw new ConflictError('Vendor name is required')
   const existing = await findMasterByName('vendors', trimmed)
   if (existing) return existing
-  return createMasterRow('vendors', trimmed)
+  const created = await createMasterRow('vendors', trimmed)
+  await invalidateLookupsCache()
+  return created
 }
 
 export async function createEmployee(name: string) {

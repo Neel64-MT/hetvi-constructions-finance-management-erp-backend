@@ -99,6 +99,24 @@ export async function validateActiveBank(bankId: string): Promise<void> {
   }
 }
 
+export async function validateActivePartner(partnerId: string): Promise<void> {
+  const { partnerRepository } = await import('../../repositories/partner.repository.js')
+  const partner = await partnerRepository.findById(partnerId)
+  if (!partner) throw new NotFoundError('Partner not found')
+  if (partner.status !== 'active') {
+    throw new ConflictError('Partner is not active')
+  }
+}
+
+export async function validateActiveVendor(vendorId: string): Promise<void> {
+  const { prisma } = await import('../../database/prisma.client.js')
+  const vendor = await prisma.vendor.findFirst({
+    where: { id: vendorId, deletedAt: null, status: 'active' },
+    select: { id: true },
+  })
+  if (!vendor) throw new NotFoundError('Vendor not found or inactive')
+}
+
 export async function assertIdempotencyFree(
   tx: Prisma.TransactionClient,
   table: 'bank' | 'cash',

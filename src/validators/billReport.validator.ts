@@ -10,6 +10,7 @@ export const billReportFilterSchema = z
     toDate: dateOnlySchema.optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
+    siteName: z.string().trim().min(1).max(255).optional(),
   })
   .strict()
 

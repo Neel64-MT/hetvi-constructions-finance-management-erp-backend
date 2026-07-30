@@ -8,6 +8,12 @@ export type PeriodSummary = {
   expenseCount: number
 }
 
+/** Operating-only filter for register KPI summaries (excludes transfers/movements). */
+export const OPERATING_LEDGER_FILTER = {
+  entryClass: 'operating' as const,
+  flowType: { in: ['income', 'expense'] as ('income' | 'expense')[] },
+}
+
 /**
  * Build period income/expense totals from entryType groupBy rows
  * (credit = income, debit = expense — matches frontend registerTotals).

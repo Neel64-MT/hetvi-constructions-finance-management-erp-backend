@@ -32,8 +32,9 @@ import {
   validateSiteRefPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
-import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
+import { aggregatePeriodByEntryType, OPERATING_LEDGER_FILTER } from './finance/periodSummary.js'
 import { invalidateDashboardCache } from './common/cache/index.js'
+import { attachRefundMetadata } from './finance/refundMetadata.service.js'
 
 function buildCashWhere(query: ListCashEntriesQuery): Prisma.CashEntryWhereInput {
   const search = query.search?.trim()
@@ -146,8 +147,10 @@ export class CashEntryService {
     const period = await aggregatePeriodByEntryType('cash', {
       ...where,
       deletedAt: null,
+      ...OPERATING_LEDGER_FILTER,
     })
-    const result = paginatedResult(rows.map(mapCashEntry), query.page, query.limit, total)
+    const items = await attachRefundMetadata('cash', rows, rows.map(mapCashEntry))
+    const result = paginatedResult(items, query.page, query.limit, total)
     return {
       ...result,
       summary: {
@@ -206,6 +209,7 @@ export class CashEntryService {
           notes: body.notes?.trim() || null,
           capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
           source: 'manual',
+          refundApply: body.refundApply ?? false,
           attachmentKey: body.attachmentKey?.trim() || null,
           idempotencyKey: idempotencyKey ?? null,
           previousBalance: 0,
@@ -255,6 +259,19 @@ export class CashEntryService {
       body.districtId !== undefined ? body.districtId : current.districtId,
     )
     const amount = body.amount !== undefined ? round2(body.amount) : current.amount.toNumber()
+    if (body.amount !== undefined) {
+      const refunds = await prisma.cashEntry.aggregate({
+        where: { refundOfEntryId: id, deletedAt: null, source: 'refund' },
+        _sum: { amount: true },
+      })
+      const refundedTotal = refunds._sum.amount?.toNumber() ?? 0
+      if (amount + 0.0001 < refundedTotal) {
+        throw new ConflictError('Expense amount cannot be less than its refunded total', {
+          refundedTotal: round2(refundedTotal),
+          amount,
+        })
+      }
+    }
 
     const row = await prisma.$transaction(async (tx) => {
       await lockCashSettings(tx)
@@ -305,6 +322,7 @@ export class CashEntryService {
           ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
           ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),
           ...(body.capexOpex !== undefined ? { capexOpex: body.capexOpex } : {}),
+          ...(body.refundApply !== undefined ? { refundApply: body.refundApply } : {}),
           ...(body.attachmentKey !== undefined
             ? { attachmentKey: body.attachmentKey?.trim() || null }
             : {}),

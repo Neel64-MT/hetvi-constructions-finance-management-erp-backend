@@ -5,6 +5,7 @@ const active: Prisma.LoanWhereInput = { deletedAt: null }
 
 export const loanInclude = {
   agency: { select: { id: true, name: true } },
+  vendor: { select: { id: true, name: true } },
   lenderBank: { select: { id: true, name: true } },
   fundingBank: { select: { id: true, name: true } },
   repayments: {
@@ -36,6 +37,7 @@ export class LoanRepository {
         orderBy,
         include: {
           agency: { select: { id: true, name: true } },
+          vendor: { select: { id: true, name: true } },
           lenderBank: { select: { id: true, name: true } },
           fundingBank: { select: { id: true, name: true } },
         },

@@ -142,3 +142,36 @@ export async function resolveRegisterTypeForExpense(id: string): Promise<'bank' 
   if (cash && cash.entryClass === 'operating' && cash.flowType === 'expense') return 'cash'
   return null
 }
+
+function isRefundCandidate(row: {
+  entryClass: string
+  flowType: string | null
+  entryType: string
+  source: string
+  refundOfEntryId: string | null
+}): boolean {
+  if (row.entryClass !== 'operating' || row.refundOfEntryId != null) return false
+  if (row.source !== 'bill' && row.source !== 'manual' && row.source !== 'import') return false
+  return (
+    (row.entryType === 'debit' && row.flowType === 'expense') ||
+    (row.entryType === 'credit' && row.flowType === 'income')
+  )
+}
+
+export async function findRefundableEntryById(id: string): Promise<LedgerEntryDto | null> {
+  const bank = await bankEntryRepository.findById(id)
+  if (bank && isRefundCandidate(bank)) return mapBankEntry(bank)
+  const cash = await cashEntryRepository.findById(id)
+  if (cash && isRefundCandidate(cash)) return mapCashEntry(cash)
+  return null
+}
+
+export async function resolveRegisterTypeForRefundable(
+  id: string,
+): Promise<'bank' | 'cash' | null> {
+  const bank = await bankEntryRepository.findByIdRaw(id)
+  if (bank && isRefundCandidate(bank)) return 'bank'
+  const cash = await cashEntryRepository.findByIdRaw(id)
+  if (cash && isRefundCandidate(cash)) return 'cash'
+  return null
+}

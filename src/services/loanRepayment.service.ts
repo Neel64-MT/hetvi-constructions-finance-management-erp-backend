@@ -40,7 +40,7 @@ function repaymentDirection(loanType: 'taken' | 'given'): {
 
 function repaymentLabel(title: string, remarks?: string | null): string {
   const suffix = remarks?.trim() ? ` — ${remarks.trim()}` : ''
-  return `[Loan] Repayment — ${title.trim()}${suffix}`
+  return `Repayment — ${title.trim()}${suffix}`
 }
 
 function assertLoanAcceptsRepayment(status: string): void {

@@ -126,6 +126,13 @@ export class BillRepository {
     })
   }
 
+  groupSiteNamesByAgency(where: Prisma.BillWhereInput) {
+    return prisma.bill.groupBy({
+      by: ['agencyId', 'siteName'],
+      where: { ...active, ...where },
+    })
+  }
+
   groupByDate(where: Prisma.BillWhereInput) {
     return prisma.bill.groupBy({
       by: ['date'],

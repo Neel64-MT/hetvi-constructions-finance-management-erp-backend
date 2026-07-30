@@ -14,6 +14,9 @@ function buildReportWhere(filter: BillReportFilter): Prisma.BillWhereInput {
     direction: filter.direction ?? 'inward',
     ...(filter.agencyId ? { agencyId: filter.agencyId } : {}),
     ...(filter.districtId ? { districtId: filter.districtId } : {}),
+    ...(filter.siteName
+      ? { siteName: { equals: filter.siteName, mode: 'insensitive' as const } }
+      : {}),
     ...(filter.fromDate || filter.toDate
       ? {
           date: {
@@ -68,7 +71,10 @@ export class BillReportService {
 
   async byAgency(filter: BillReportFilter) {
     const where = buildReportWhere(filter)
-    const groups = await billRepository.groupByAgency(where)
+    const [groups, siteGroups] = await Promise.all([
+      billRepository.groupByAgency(where),
+      billRepository.groupSiteNamesByAgency(where),
+    ])
     const agencyIds = groups.map((g) => g.agencyId).filter((id): id is string => !!id)
     const agencies =
       agencyIds.length === 0
@@ -78,13 +84,27 @@ export class BillReportService {
             select: { id: true, name: true },
           })
     const nameById = new Map(agencies.map((a) => [a.id, a.name] as const))
+    const siteNamesByAgency = new Map<string | null, string[]>()
+    for (const row of siteGroups) {
+      const name = row.siteName?.trim()
+      if (!name) continue
+      const key = row.agencyId
+      const names = siteNamesByAgency.get(key) ?? []
+      if (!names.some((n) => n.toLowerCase() === name.toLowerCase())) {
+        names.push(name)
+      }
+      siteNamesByAgency.set(key, names)
+    }
 
     const items = groups.map((g) => {
       const initialDue = sumNum(g._sum.initialDueAmount)
       const remaining = sumNum(g._sum.remainingAmount)
+      const siteNames = siteNamesByAgency.get(g.agencyId) ?? []
       return {
         agencyId: g.agencyId,
         agencyName: g.agencyId ? nameById.get(g.agencyId) ?? null : null,
+        siteNames,
+        siteName: siteNames.length === 1 ? siteNames[0] : siteNames.length > 1 ? siteNames.join(', ') : null,
         count: g._count._all,
         netAmount: sumNum(g._sum.netAmount),
         totalAmount: sumNum(g._sum.totalAmount),

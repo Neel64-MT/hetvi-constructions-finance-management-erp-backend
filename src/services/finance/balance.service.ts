@@ -159,3 +159,68 @@ export async function assertCashDebitAllowed(
     throw new ConflictError('Insufficient cash balance', { balance, debitAmount })
   }
 }
+
+// ── Partner balance helpers ───────────────────────────────────────────────────
+
+export async function lockPartnerRow(tx: Prisma.TransactionClient, partnerId: string): Promise<void> {
+  await tx.$executeRaw`SELECT id FROM partners WHERE id = ${partnerId}::uuid FOR UPDATE`
+}
+
+/** Lock two bank rows in stable UUID order to prevent deadlocks. */
+export async function lockBankRowsInOrder(
+  tx: Prisma.TransactionClient,
+  bankIdA: string,
+  bankIdB: string,
+): Promise<void> {
+  const [first, second] = bankIdA < bankIdB ? [bankIdA, bankIdB] : [bankIdB, bankIdA]
+  await lockBankRow(tx, first)
+  if (first !== second) await lockBankRow(tx, second)
+}
+
+export async function getCurrentPartnerBalance(
+  tx: Prisma.TransactionClient,
+  partnerId: string,
+): Promise<number> {
+  const last = await tx.partnerEntry.findFirst({
+    where: { partnerId, deletedAt: null },
+    orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    select: { balanceAfter: true },
+  })
+  if (last) return decimalToNumber(last.balanceAfter)
+  const partner = await tx.partner.findFirst({ where: { id: partnerId, deletedAt: null } })
+  return partner ? decimalToNumber(partner.openingBalance) : 0
+}
+
+export async function recalculatePartnerSnapshots(
+  tx: Prisma.TransactionClient,
+  partnerId: string,
+): Promise<number> {
+  const partner = await tx.partner.findFirst({ where: { id: partnerId, deletedAt: null } })
+  if (!partner) return 0
+  const opening = decimalToNumber(partner.openingBalance)
+  const entries = await tx.partnerEntry.findMany({
+    where: { partnerId, deletedAt: null },
+    orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, entryType: true, amount: true },
+  })
+  const snapshots = computeRunningSnapshots(opening, entries)
+  for (const snap of snapshots) {
+    await tx.partnerEntry.update({
+      where: { id: snap.id },
+      data: { previousBalance: snap.previousBalance, balanceAfter: snap.balanceAfter },
+    })
+  }
+  const last = snapshots[snapshots.length - 1]
+  return last ? last.balanceAfter : opening
+}
+
+export async function assertPartnerDebitAllowed(
+  tx: Prisma.TransactionClient,
+  partnerId: string,
+  debitAmount: number,
+): Promise<void> {
+  const balance = await getCurrentPartnerBalance(tx, partnerId)
+  if (debitAmount > balance + 0.0001) {
+    throw new ConflictError('Insufficient partner balance', { balance, debitAmount })
+  }
+}

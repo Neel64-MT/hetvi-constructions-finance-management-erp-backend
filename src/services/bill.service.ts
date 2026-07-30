@@ -35,6 +35,9 @@ function buildBillWhere(query: ListBillsQuery): Prisma.BillWhereInput {
     ...(query.direction ? { direction: query.direction } : {}),
     ...(query.agencyId ? { agencyId: query.agencyId } : {}),
     ...(query.districtId ? { districtId: query.districtId } : {}),
+    ...(query.siteName
+      ? { siteName: { equals: query.siteName, mode: 'insensitive' as const } }
+      : {}),
     ...(query.billKind ? { billKind: query.billKind } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.fromDate || query.toDate
@@ -57,11 +60,6 @@ function buildBillWhere(query: ListBillsQuery): Prisma.BillWhereInput {
         }
       : {}),
   }
-}
-
-function resolveTdsPercent(billKind: 'purchase' | 'service', tdsPercent: number | undefined): number {
-  if (billKind === 'purchase') return 0
-  return tdsPercent ?? 0
 }
 
 export class BillService {
@@ -89,14 +87,16 @@ export class BillService {
     await this.assertUniqueBillNumber(billNumber)
 
     const billKind = body.billKind
-    const tdsPercent = resolveTdsPercent(billKind, body.tdsPercent)
+    const tdsPercent = body.tdsPercent ?? 0
     const gstPercent = body.gstPercent ?? 0
     const commissionPercent = body.commissionPercent ?? 0
+    const commissionBase = body.commissionBase ?? 'total'
     const math = computeBill({
       netAmount: body.netAmount,
       gstPercent,
       commissionPercent,
       tdsPercent,
+      commissionBase,
     })
 
     try {
@@ -112,8 +112,9 @@ export class BillService {
     const createdById = req.user?.id
     const status = billStatusFor(math.initialDueAmount, math.initialDueAmount)
 
+    const direction = body.direction ?? 'inward'
     const created = await billRepository.create({
-      direction: body.direction ?? 'inward',
+      direction,
       date: parseDateOnly(body.date),
       billNumber,
       reference: body.reference?.trim() || null,
@@ -127,12 +128,14 @@ export class BillService {
       totalAmount: math.totalAmount,
       commissionPercent,
       commissionAmount: math.commissionAmount,
+      commissionBase,
       tdsPercent,
       tdsAmount: math.tdsAmount,
       billKind,
       initialDueAmount: math.initialDueAmount,
       remainingAmount: math.initialDueAmount,
       status,
+      refundApply: body.refundApply,
       notes: body.notes?.trim() || null,
       createdBy: createdById ? { connect: { id: createdById } } : undefined,
     })
@@ -168,12 +171,12 @@ export class BillService {
       body.commissionPercent !== undefined
         ? body.commissionPercent
         : current.commissionPercent.toNumber()
-    const tdsPercent = resolveTdsPercent(
-      billKind,
-      body.tdsPercent !== undefined ? body.tdsPercent : current.tdsPercent.toNumber(),
-    )
+    const commissionBase =
+      body.commissionBase !== undefined ? body.commissionBase : current.commissionBase
+    const tdsPercent =
+      body.tdsPercent !== undefined ? body.tdsPercent : current.tdsPercent.toNumber()
 
-    const math = computeBill({ netAmount, gstPercent, commissionPercent, tdsPercent })
+    const math = computeBill({ netAmount, gstPercent, commissionPercent, tdsPercent, commissionBase })
 
     try {
       assertAmountsWithinTolerance(
@@ -225,12 +228,14 @@ export class BillService {
       totalAmount: math.totalAmount,
       commissionPercent,
       commissionAmount: math.commissionAmount,
+      commissionBase,
       tdsPercent,
       tdsAmount: math.tdsAmount,
       billKind,
       initialDueAmount: math.initialDueAmount,
       remainingAmount: remaining,
       status,
+      ...(body.refundApply !== undefined ? { refundApply: body.refundApply } : {}),
       ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),
     })
 
@@ -245,6 +250,25 @@ export class BillService {
   async remove(id: string, req: Request) {
     const current = await billRepository.findById(id)
     if (!current) throw new NotFoundError('Bill not found')
+
+    const settlementEntryIds = current.settlements.flatMap((s) =>
+      [s.linkedBankEntryId, s.linkedCashEntryId].filter((v): v is string => v != null),
+    )
+    if (settlementEntryIds.length) {
+      const [bankRefund, cashRefund] = await Promise.all([
+        prisma.bankEntry.findFirst({
+          where: { refundOfEntryId: { in: settlementEntryIds }, deletedAt: null },
+          select: { id: true },
+        }),
+        prisma.cashEntry.findFirst({
+          where: { refundOfEntryId: { in: settlementEntryIds }, deletedAt: null },
+          select: { id: true },
+        }),
+      ])
+      if (bankRefund || cashRefund) {
+        throw new ConflictError('Delete the refunds recorded against this bill first')
+      }
+    }
 
     const bankIdsToRecalc = new Set<string>()
 

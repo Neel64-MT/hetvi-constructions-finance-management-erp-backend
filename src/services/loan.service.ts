@@ -44,6 +44,7 @@ function buildWhere(query: ListLoansQuery): LoanListWhere {
     ...(query.loanType ? { loanType: query.loanType } : {}),
     ...(query.partyType ? { partyType: query.partyType } : {}),
     ...(query.agencyId ? { agencyId: query.agencyId } : {}),
+    ...(query.vendorId ? { vendorId: query.vendorId } : {}),
     ...(query.lenderBankId ? { lenderBankId: query.lenderBankId } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.fromDate || query.toDate
@@ -61,11 +62,19 @@ function buildWhere(query: ListLoansQuery): LoanListWhere {
             { notes: { contains: search, mode: 'insensitive' as const } },
             { referenceNumber: { contains: search, mode: 'insensitive' as const } },
             { agency: { name: { contains: search, mode: 'insensitive' as const } } },
+            { vendor: { name: { contains: search, mode: 'insensitive' as const } } },
             { lenderBank: { name: { contains: search, mode: 'insensitive' as const } } },
           ],
         }
       : {}),
   }
+}
+
+async function assertActiveVendor(vendorId: string): Promise<void> {
+  const vendor = await prisma.vendor.findFirst({
+    where: { id: vendorId, deletedAt: null, status: 'active' },
+  })
+  if (!vendor) throw new NotFoundError('Vendor not found')
 }
 
 async function assertActiveAgency(agencyId: string): Promise<void> {
@@ -92,11 +101,39 @@ function resolveCounterparty(body: {
   partyType: 'bank' | 'individual' | 'company'
   lenderBankId?: string | null
   agencyId?: string | null
-}): { lenderBankId: string | null; agencyId: string | null } {
+  vendorId?: string | null
+}): { lenderBankId: string | null; agencyId: string | null; vendorId: string | null } {
   if (body.partyType === 'bank') {
-    return { lenderBankId: body.lenderBankId ?? null, agencyId: null }
+    return { lenderBankId: body.lenderBankId ?? null, agencyId: null, vendorId: null }
   }
-  return { lenderBankId: null, agencyId: body.agencyId ?? null }
+  if (body.partyType === 'individual') {
+    return { lenderBankId: null, agencyId: null, vendorId: body.vendorId ?? null }
+  }
+  return { lenderBankId: null, agencyId: body.agencyId ?? null, vendorId: null }
+}
+
+async function assertCounterparty(
+  partyType: 'bank' | 'individual' | 'company',
+  resolved: ReturnType<typeof resolveCounterparty>,
+): Promise<void> {
+  if (partyType === 'bank') {
+    if (!resolved.lenderBankId) {
+      throw new ValidationAppError('Select a lender bank', { lenderBankId: 'Required' })
+    }
+    await validateActiveBank(resolved.lenderBankId)
+    return
+  }
+  if (partyType === 'individual') {
+    if (!resolved.vendorId) {
+      throw new ValidationAppError('Select a vendor', { vendorId: 'Required' })
+    }
+    await assertActiveVendor(resolved.vendorId)
+    return
+  }
+  if (!resolved.agencyId) {
+    throw new ValidationAppError('Select a party (agency)', { agencyId: 'Required' })
+  }
+  await assertActiveAgency(resolved.agencyId)
 }
 
 function disbursementDirection(loanType: 'taken' | 'given'): {
@@ -109,7 +146,7 @@ function disbursementDirection(loanType: 'taken' | 'given'): {
 }
 
 function disbursementLabel(title: string, loanType: 'taken' | 'given'): string {
-  const prefix = loanType === 'taken' ? '[Loan] Loan taken — ' : '[Loan] Loan given — '
+  const prefix = loanType === 'taken' ? 'Loan taken — ' : 'Loan given — '
   return `${prefix}${title.trim()}`
 }
 
@@ -137,19 +174,9 @@ export class LoanService {
 
   async create(body: CreateLoanBody, req: Request) {
     const partyType = body.partyType
-    const { lenderBankId, agencyId } = resolveCounterparty(body)
-
-    if (partyType === 'bank') {
-      if (!lenderBankId) {
-        throw new ValidationAppError('Select a lender bank', { lenderBankId: 'Required' })
-      }
-      await validateActiveBank(lenderBankId)
-    } else {
-      if (!agencyId) {
-        throw new ValidationAppError('Select a party (agency)', { agencyId: 'Required' })
-      }
-      await assertActiveAgency(agencyId)
-    }
+    const resolved = resolveCounterparty(body)
+    await assertCounterparty(partyType, resolved)
+    const { lenderBankId, agencyId, vendorId } = resolved
 
     const fundingMode = body.fundingMode
     const fundingBankId = fundingMode === 'bank' ? body.fundingBankId ?? null : null
@@ -181,6 +208,7 @@ export class LoanService {
           partyType,
           lenderBank: lenderBankId ? { connect: { id: lenderBankId } } : undefined,
           agency: agencyId ? { connect: { id: agencyId } } : undefined,
+          vendor: vendorId ? { connect: { id: vendorId } } : undefined,
           title: body.title.trim(),
           principalAmount: principal,
           interestType: body.interestType ?? 'none',
@@ -225,6 +253,7 @@ export class LoanService {
             source: 'loan',
             loanId: loan.id,
             agencyId: agencyId ?? null,
+            vendorId: vendorId ?? null,
             previousBalance: 0,
             balanceAfter: 0,
             createdById: createdById ?? null,
@@ -254,6 +283,7 @@ export class LoanService {
             source: 'loan',
             loanId: loan.id,
             agencyId: agencyId ?? null,
+            vendorId: vendorId ?? null,
             previousBalance: 0,
             balanceAfter: 0,
             createdById: createdById ?? null,
@@ -299,6 +329,7 @@ export class LoanService {
       'partyType',
       'lenderBankId',
       'agencyId',
+      'vendorId',
       'principalAmount',
       'loanDate',
       'fundingMode',
@@ -331,19 +362,10 @@ export class LoanService {
       lenderBankId:
         body.lenderBankId !== undefined ? body.lenderBankId : current.lenderBankId,
       agencyId: body.agencyId !== undefined ? body.agencyId : current.agencyId,
+      vendorId: body.vendorId !== undefined ? body.vendorId : current.vendorId,
     })
 
-    if (partyType === 'bank') {
-      if (!resolved.lenderBankId) {
-        throw new ValidationAppError('Select a lender bank', { lenderBankId: 'Required' })
-      }
-      await validateActiveBank(resolved.lenderBankId)
-    } else {
-      if (!resolved.agencyId) {
-        throw new ValidationAppError('Select a party (agency)', { agencyId: 'Required' })
-      }
-      await assertActiveAgency(resolved.agencyId)
-    }
+    await assertCounterparty(partyType, resolved)
 
     const fundingMode = body.fundingMode ?? current.fundingMode
     let fundingBankId =
@@ -452,6 +474,7 @@ export class LoanService {
               source: 'loan',
               loanId: id,
               agencyId: resolved.agencyId ?? null,
+              vendorId: resolved.vendorId ?? null,
               previousBalance: 0,
               balanceAfter: 0,
               createdById: createdById ?? null,
@@ -484,6 +507,7 @@ export class LoanService {
               source: 'loan',
               loanId: id,
               agencyId: resolved.agencyId ?? null,
+              vendorId: resolved.vendorId ?? null,
               previousBalance: 0,
               balanceAfter: 0,
               createdById: createdById ?? null,
@@ -508,6 +532,9 @@ export class LoanService {
               : { disconnect: true },
             agency: resolved.agencyId
               ? { connect: { id: resolved.agencyId } }
+              : { disconnect: true },
+            vendor: resolved.vendorId
+              ? { connect: { id: resolved.vendorId } }
               : { disconnect: true },
             title,
             principalAmount: principal,
@@ -543,7 +570,8 @@ export class LoanService {
           {
             ...(body.partyType !== undefined ||
             body.lenderBankId !== undefined ||
-            body.agencyId !== undefined
+            body.agencyId !== undefined ||
+            body.vendorId !== undefined
               ? {
                   partyType,
                   lenderBank: resolved.lenderBankId
@@ -551,6 +579,9 @@ export class LoanService {
                     : { disconnect: true },
                   agency: resolved.agencyId
                     ? { connect: { id: resolved.agencyId } }
+                    : { disconnect: true },
+                  vendor: resolved.vendorId
+                    ? { connect: { id: resolved.vendorId } }
                     : { disconnect: true },
                 }
               : {}),

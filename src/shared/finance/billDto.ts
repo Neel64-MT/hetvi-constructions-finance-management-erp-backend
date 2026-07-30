@@ -37,6 +37,7 @@ export interface BillDto {
   totalAmount: number
   commissionPercent: number
   commissionAmount: number
+  commissionBase: 'net' | 'total'
   tdsPercent: number
   tdsAmount: number
   billKind: 'purchase' | 'service'
@@ -45,6 +46,7 @@ export interface BillDto {
   paidAmount: number
   outstandingAmount: number
   status: 'open' | 'partial' | 'closed'
+  refundApply: boolean
   notes?: string
   settlements?: BillSettlementDto[]
   createdAt: string
@@ -102,6 +104,7 @@ export function mapBill(
     totalAmount: decimalToNumber(row.totalAmount),
     commissionPercent: decimalToNumber(row.commissionPercent),
     commissionAmount: decimalToNumber(row.commissionAmount),
+    commissionBase: row.commissionBase,
     tdsPercent: decimalToNumber(row.tdsPercent),
     tdsAmount: decimalToNumber(row.tdsAmount),
     billKind: row.billKind,
@@ -110,6 +113,7 @@ export function mapBill(
     paidAmount,
     outstandingAmount: remaining,
     status: row.status,
+    refundApply: row.refundApply,
     notes: row.notes ?? undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

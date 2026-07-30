@@ -11,7 +11,7 @@ import { subCategoryRepository } from '../repositories/subCategory.repository.js
 import { logFinanceAudit } from '../shared/audit/auditFinance.js'
 import { mapBill, mapSettlement } from '../shared/finance/billDto.js'
 import { parseDateOnly, round2 } from '../shared/finance/money.js'
-import { NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
+import { ConflictError, NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
 import {
   assertBankDebitAllowed,
   assertCashDebitAllowed,
@@ -51,6 +51,33 @@ async function defaultBillSettlementCategory(direction: BillDirection): Promise<
   })
   const sub = subs.find((s) => /laying/i.test(s.name)) ?? subs[0] ?? null
   return { categoryId: cat.id, subCategoryId: sub?.id ?? null }
+}
+
+/**
+ * Editing or deleting a settlement replaces its linked register entry, which would
+ * orphan any refund recorded against it — so block it until refunds are removed.
+ */
+async function assertNoRefunds(settlement: {
+  linkedBankEntryId: string | null
+  linkedCashEntryId: string | null
+}): Promise<void> {
+  const [bankRefund, cashRefund] = await Promise.all([
+    settlement.linkedBankEntryId
+      ? prisma.bankEntry.findFirst({
+          where: { refundOfEntryId: settlement.linkedBankEntryId, deletedAt: null },
+          select: { id: true },
+        })
+      : null,
+    settlement.linkedCashEntryId
+      ? prisma.cashEntry.findFirst({
+          where: { refundOfEntryId: settlement.linkedCashEntryId, deletedAt: null },
+          select: { id: true },
+        })
+      : null,
+  ])
+  if (bankRefund || cashRefund) {
+    throw new ConflictError('Delete the refunds recorded against this settlement first')
+  }
 }
 
 export class BillSettlementService {
@@ -200,6 +227,7 @@ export class BillSettlementService {
     if (!settlement || settlement.billId !== billId) {
       throw new NotFoundError('Settlement not found')
     }
+    await assertNoRefunds(settlement)
 
     const amount = round2(body.amount)
     const maxAllowed = round2(bill.remainingAmount.toNumber() + settlement.amount.toNumber())
@@ -363,6 +391,7 @@ export class BillSettlementService {
     if (!settlement || settlement.billId !== billId) {
       throw new NotFoundError('Settlement not found')
     }
+    await assertNoRefunds(settlement)
 
     const fromStatus = bill.status
 

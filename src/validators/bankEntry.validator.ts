@@ -32,6 +32,7 @@ export const createBankEntryBodySchema = z
     reference: referenceSchema,
     notes: remarksSchema,
     capexOpex: capexOpexSchema,
+    refundApply: z.boolean().optional(),
     attachmentKey: attachmentKeySchema,
   })
   .strict()
