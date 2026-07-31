@@ -12,8 +12,8 @@ import {
 } from './finance.validator.js'
 
 export const listBankEntriesQuerySchema = financeListQuerySchema([
-  'date',
   'createdAt',
+  'date',
   'amount',
   'title',
 ] as const)

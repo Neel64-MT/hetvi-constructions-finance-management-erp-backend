@@ -22,7 +22,7 @@ export const listBillsQuerySchema = paginationSchema
     siteName: z.string().trim().min(1).max(255).optional(),
     billKind: billKindSchema.optional(),
     status: billStatusSchema.optional(),
-    sortBy: z.enum(['date', 'createdAt', 'billNumber', 'netAmount', 'remainingAmount']).default('date'),
+    sortBy: z.enum(['createdAt', 'date', 'billNumber', 'netAmount', 'remainingAmount']).default('createdAt'),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   })
   .strict()

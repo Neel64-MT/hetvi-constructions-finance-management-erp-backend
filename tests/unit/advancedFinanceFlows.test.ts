@@ -98,7 +98,7 @@ describe('bill refund opt-in validator', () => {
     billKind: 'service',
   }
 
-  it('defaults Refund Apply to false', () => {
+  it('defaults Refund to false', () => {
     const result = createBillBodySchema.parse(bill)
     expect(result.refundApply).toBe(false)
   })

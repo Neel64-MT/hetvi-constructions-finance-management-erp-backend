@@ -32,23 +32,30 @@ import {
   validateSiteRefPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
-import { aggregatePeriodByEntryType, OPERATING_LEDGER_FILTER } from './finance/periodSummary.js'
+import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
 import { invalidateDashboardCache } from './common/cache/index.js'
 import { attachRefundMetadata } from './finance/refundMetadata.service.js'
 
 function buildCashWhere(query: ListCashEntriesQuery): Prisma.CashEntryWhereInput {
   const search = query.search?.trim()
+  let fromDate = query.fromDate
+  let toDate = query.toDate
+  if (fromDate && toDate && fromDate > toDate) {
+    const swap = fromDate
+    fromDate = toDate
+    toDate = swap
+  }
   return {
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
     ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
     ...(query.entryClass ? { entryClass: query.entryClass } : {}),
     ...(query.flowType ? { flowType: query.flowType } : {}),
     ...(query.entryType ? { entryType: query.entryType } : {}),
-    ...(query.fromDate || query.toDate
+    ...(fromDate || toDate
       ? {
           date: {
-            ...(query.fromDate ? { gte: parseDateOnly(query.fromDate) } : {}),
-            ...(query.toDate ? { lte: parseDateOnly(query.toDate) } : {}),
+            ...(fromDate ? { gte: parseDateOnly(fromDate) } : {}),
+            ...(toDate ? { lte: parseDateOnly(toDate) } : {}),
           },
         }
       : {}),
@@ -147,8 +154,7 @@ export class CashEntryService {
     const period = await aggregatePeriodByEntryType('cash', {
       ...where,
       deletedAt: null,
-      ...OPERATING_LEDGER_FILTER,
-    })
+    }, { netRefunds: true })
     const items = await attachRefundMetadata('cash', rows, rows.map(mapCashEntry))
     const result = paginatedResult(items, query.page, query.limit, total)
     return {

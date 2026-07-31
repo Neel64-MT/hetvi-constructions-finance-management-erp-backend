@@ -78,8 +78,8 @@ async function assertRefundEligible(
   if (!isRefundEligible(original.source, bill, original)) {
     throw new ConflictError(
       original.source === 'bill'
-        ? 'Refund Apply is not enabled for this bill'
-        : 'Refund Apply is not enabled for this entry',
+        ? 'Refund is not enabled for this bill'
+        : 'Refund is not enabled for this entry',
     )
   }
 }
