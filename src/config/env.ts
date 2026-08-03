@@ -58,6 +58,8 @@ const envSchema = z.object({
   LOG_SQL: boolFromEnv(false),
 
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
+  /** Public frontend URL (password-reset links / docs). Not used for CORS. */
+  FRONTEND_URL: optionalString,
 
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(200),
@@ -224,6 +226,7 @@ function parseEnv(): Env {
     LOG_PRETTY: secureTier ? false : data.LOG_PRETTY,
     LOG_SQL: data.LOG_SQL,
     CORS_ORIGIN: data.CORS_ORIGIN,
+    FRONTEND_URL: data.FRONTEND_URL,
     RATE_LIMIT_WINDOW_MS: data.RATE_LIMIT_WINDOW_MS,
     RATE_LIMIT_MAX: data.RATE_LIMIT_MAX,
     AUTH_RATE_LIMIT_MAX: data.AUTH_RATE_LIMIT_MAX,
