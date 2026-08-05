@@ -1,0 +1,4 @@
+-- Superseded placeholder. The original statements were reworked into
+-- 20260730125000_transfer_vendor_party and 20260730130000_loan_individual_vendor
+-- before this migration was committed; the file is kept as a no-op so databases
+-- that already recorded it stay consistent with the migrations folder.
