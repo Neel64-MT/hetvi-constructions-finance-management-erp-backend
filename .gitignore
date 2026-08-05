@@ -4,6 +4,7 @@ dist/
 logs/
 .DS_Store
 uploads/
+package-lock.json
 
 # Env — ignore secrets; keep only .env.example tracked
 .env
