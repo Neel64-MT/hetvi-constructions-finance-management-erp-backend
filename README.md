@@ -50,6 +50,8 @@ npm run prisma:migrate:deploy
 npm start
 ```
 
+Server (PM2 + Nginx reverse proxy): see [docs/DEPLOY-pm2-nginx.md](docs/DEPLOY-pm2-nginx.md).
+
 ## Tests
 
 ```bash
@@ -66,6 +68,7 @@ npm test
 ## Docs
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [DEPLOY-pm2-nginx.md](docs/DEPLOY-pm2-nginx.md)
 - [PHASE11-security.md](docs/PHASE11-security.md)
 - [PHASE10-production.md](docs/PHASE10-production.md)
 - [PHASE10-frontend-adoption.md](docs/PHASE10-frontend-adoption.md)
