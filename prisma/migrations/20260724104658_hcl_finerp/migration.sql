@@ -1,0 +1,2 @@
+-- No-op: table alterations were incorrectly ordered here (tables are created in later migrations).
+-- Kept for migration history compatibility with databases that already recorded this revision.
