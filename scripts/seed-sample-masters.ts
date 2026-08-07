@@ -3,6 +3,7 @@
  * Creates: District, Agency, Bank, Category, Sub Category, Investor, Investment.
  * Skips: Income category and any income ledger entries.
  */
+/// <reference types="node" />
 import 'dotenv/config'
 import { PrismaClient } from '@prisma/client'
 import { syncDatabaseUrlFromEnv } from '../src/config/databaseUrl.js'
@@ -200,11 +201,11 @@ async function main() {
   // Explicitly do NOT create an "Income" category or income entries.
 
   const district = await upsertDistrict('Ahmedabad')
-  const agency = await upsertAgency('Hetvi Constructions', district.id)
+  const agency = await upsertAgency('Sample Agency', district.id)
   const banks = await Promise.all([
     upsertBank({
       name: 'HDFC Current',
-      accountName: 'Hetvi Constructions Pvt Ltd',
+      accountName: 'FinERP',
       accountNumber: '50200012345678',
       ifsc: 'HDFC0001234',
       branchAddress: 'SG Highway, Ahmedabad',
@@ -212,7 +213,7 @@ async function main() {
     }),
     upsertBank({
       name: 'SBI Beed',
-      accountName: 'Hetvi Constructions Pvt Ltd',
+      accountName: 'FinERP',
       accountNumber: '302000987654',
       ifsc: 'SBIN0005678',
       branchAddress: 'Main Road, Beed, Maharashtra 431122',
@@ -221,7 +222,7 @@ async function main() {
     }),
     upsertBank({
       name: 'ICICI Jalna',
-      accountName: 'Hetvi Constructions Pvt Ltd',
+      accountName: 'FinERP',
       accountNumber: '110000456789',
       ifsc: 'ICIC0009012',
       branchAddress: 'Station Road, Jalna, Maharashtra 431203',
