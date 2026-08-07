@@ -1,16 +1,19 @@
-# FinERP backend — Nginx reverse proxy (drop-in location)
+# FinERP backend — optional Nginx reverse proxy (subdirectory path)
 #
-# Public API (matches frontend VITE_API_BASE_URL):
+# Preferred staging public API (direct Node port):
+#   http://209.182.213.242:4000/api/v1
+#
+# Legacy subdirectory proxy (if used instead of :4000):
 #   http://HOST/~powermecherpmtap/hcl-finerp/backend/api/v1
 #
-# Requires PM2 Node listening on 127.0.0.1:3000.
+# Requires PM2 Node listening on 127.0.0.1:4000 (or update proxy_pass).
 # Apply via custom Nginx include / host panel / support ticket, then reload Nginx.
 #
 # Example:
 #   sudo nginx -t && sudo systemctl reload nginx
 
 location /~powermecherpmtap/hcl-finerp/backend/ {
-    proxy_pass http://127.0.0.1:3000/;
+    proxy_pass http://127.0.0.1:4000/;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
