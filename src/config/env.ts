@@ -45,7 +45,7 @@ const envSchema = z.object({
   JWT_AUDIENCE: z.string().min(1).default('finerp-client'),
 
   REFRESH_COOKIE_NAME: z.string().min(1).default('finerp_refresh'),
-  REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default('7d'),
+  REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default('1d'),
   REFRESH_TOKEN_REMEMBER_EXPIRES_IN: z.string().min(1).default('30d'),
   REFRESH_TOKEN_BYTES: z.coerce.number().int().min(32).max(128).default(64),
 
