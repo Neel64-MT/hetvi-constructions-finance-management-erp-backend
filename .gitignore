@@ -1,9 +1,11 @@
-node_modules
-dist
-dist-ssr
-*.local
-.vscode/*
-!.vscode/extensions.json
-.DS_Store
+node_modules/
+dist/
 *.log
+.DS_Store
+uploads/
+
+# Env files — ignore .env and any .env.* (keep examples tracked)
 .env
+.env.*
+!.env.example
+!.env.*.example

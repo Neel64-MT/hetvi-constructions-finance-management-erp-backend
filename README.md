@@ -1,81 +1,72 @@
 # FinERP Backend
 
-Backend service for **FinERP ERP Finance System**.
-
-This backend will provide REST APIs for the React frontend and replace the current `localStorage`-based data layer with a centralized database.
-
-## Planned Features
-
-- User authentication and authorization
-- CRUD APIs for:
-  - Banks
-  - Cash
-  - Bill Management (Inward & Outward)
-  - Masters
-    - Banks
-    - Vendors
-    - Employees
-    - Sites
-    - Items
-    - Categories
-- Dashboard statistics
-- Bill settlement processing
-- Excel import/export APIs
-- Role-based access control
-- Data validation
-- Database persistence
-
-## Tech Stack
-
-- Node.js
-- Express.js
-- TypeScript
-- PostgreSQL (planned)
-- Prisma ORM (planned)
-- JWT Authentication
-
-## Project Structure
-
-```text
-src/
-├── controllers/
-├── routes/
-├── services/
-├── middleware/
-├── models/
-├── utils/
-├── config/
-└── app.ts
-```
-
-## API Modules
-
-- Authentication
-- Dashboard
-- Manage Bank
-- Manage Cash
-- Bill Inward
-- Bill Outward
-- Masters
-- Settings
-
-## Getting Started
-
-```bash
-npm install
-npm run dev
-```
-
-The server will start on:
-
-```
-http://localhost:3000
-```
-
-## Frontend Integration
-
-The frontend currently stores data using `localStorage`. Once this backend is complete, the frontend can be updated to consume these REST APIs without changing the overall application flow.
+Backend service for **FinERP ERP Finance System** — REST APIs for the React frontend.
 
 ## Status
 
-🚧 Backend is currently under development.
+Phases 1–9 domain + common features complete. **Phase 10** adds production readiness (caching, optional Redis/BullMQ, metrics, tests, DB/API optimizations). **Phase 11** hardens security (auth, authz, rate limits, uploads, headers, audit). See [docs/PHASE10-production.md](docs/PHASE10-production.md) and [docs/PHASE11-security.md](docs/PHASE11-security.md).
+
+## Tech stack
+
+- Node.js 20+, Express, TypeScript
+- PostgreSQL + Prisma
+- JWT access tokens + HttpOnly refresh cookie
+- Zod validation, Pino logging
+- Optional Redis (`REDIS_URL`) for cache, rate limits, and BullMQ jobs
+
+## Prerequisites
+
+- Node.js 20+
+- PostgreSQL 15+
+- Redis (optional; required for multi-instance production)
+
+## Setup
+
+```bash
+cp .env.example .env
+# Set DB_* (or DATABASE_URL), JWT_ACCESS_SECRET (min 32 chars), APP_ENV
+
+npm install
+npm run prisma:generate
+npm run prisma:migrate
+npm run prisma:seed
+```
+
+**Database env:** Set `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` (optional `DB_POOL_MAX`). When all `DB_*` fields are set, they **override** `DATABASE_URL`. Server port uses `PORT` (or `APP_PORT`).
+
+**App env:** `APP_ENV` is `development | staging | production` (separate from `NODE_ENV`). Staging/production enforce strong JWT, non-wildcard CORS, and secure cookies.
+
+## Run
+
+```bash
+npm run dev
+```
+
+Production:
+
+```bash
+npm run build
+npm run prisma:migrate:deploy
+npm start
+```
+
+## Tests
+
+```bash
+npm test
+```
+
+## Health
+
+- `GET /api/v1/health/live` — liveness
+- `GET /api/v1/health` — readiness (DB)
+- `GET /api/v1/health/diagnostics` — gated diagnostics
+- `GET /api/v1/health/metrics` — Prometheus text (gated)
+
+## Docs
+
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [PHASE11-security.md](docs/PHASE11-security.md)
+- [PHASE10-production.md](docs/PHASE10-production.md)
+- [PHASE10-frontend-adoption.md](docs/PHASE10-frontend-adoption.md)
+- [API-PHASE9-common.md](docs/API-PHASE9-common.md)
