@@ -27,7 +27,7 @@ import {
   billStatusFor,
   computeBill,
 } from './bill/computeBill.js'
-import type { CreateBillBody, ListBillsQuery, UpdateBillBody } from '../validators/bill.validator.js'
+import type { BulkDeleteBillsBody, CreateBillBody, ListBillsQuery, UpdateBillBody } from '../validators/bill.validator.js'
 
 function buildBillWhere(query: ListBillsQuery): Prisma.BillWhereInput {
   const search = query.search?.trim()
@@ -310,6 +310,44 @@ export class BillService {
       billNumber: current.billNumber,
       fromStatus: current.status,
     })
+  }
+
+  async removeMany(body: BulkDeleteBillsBody, req: Request) {
+    let ids: string[] = []
+    if (body.ids?.length) {
+      ids = [...new Set(body.ids)]
+    } else if (body.agencyIds?.length) {
+      const where: Prisma.BillWhereInput = {
+        agencyId: { in: body.agencyIds },
+        ...(body.direction ? { direction: body.direction } : {}),
+        ...(body.siteName
+          ? { siteName: { equals: body.siteName, mode: 'insensitive' as const } }
+          : {}),
+        ...(body.fromDate || body.toDate
+          ? {
+              date: {
+                ...(body.fromDate ? { gte: parseDateOnly(body.fromDate) } : {}),
+                ...(body.toDate ? { lte: parseDateOnly(body.toDate) } : {}),
+              },
+            }
+          : {}),
+      }
+      const rows = await billRepository.findMany(where)
+      ids = rows.map((r) => r.id)
+    }
+
+    const failed: { id: string; message: string }[] = []
+    let deleted = 0
+    for (const id of ids) {
+      try {
+        await this.remove(id, req)
+        deleted += 1
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to delete bill'
+        failed.push({ id, message })
+      }
+    }
+    return { deleted, failed }
   }
 
   async recomputeRemaining(

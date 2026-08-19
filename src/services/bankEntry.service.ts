@@ -14,6 +14,7 @@ import { parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
 import { bankOperationToEntry, DEFAULT_CAPEX } from '../shared/finance/operations.js'
 import { paginatedResult } from '../shared/utils/index.js'
 import type {
+  BulkDeleteBankEntriesBody,
   CreateBankEntryBody,
   ListBankEntriesQuery,
   UpdateBankEntryBody,
@@ -339,6 +340,21 @@ export class BankEntryService {
 
     await logFinanceAudit(req, AuditAction.FINANCE_DELETE, 'bank_entry', id)
     void invalidateDashboardCache()
+  }
+
+  async removeMany(body: BulkDeleteBankEntriesBody, req: Request) {
+    const ids = [...new Set(body.ids)]
+    const failed: { id: string; message: string }[] = []
+    let deleted = 0
+    for (const id of ids) {
+      try {
+        await this.remove(id, req)
+        deleted += 1
+      } catch (err) {
+        failed.push({ id, message: err instanceof Error ? err.message : 'Failed to delete entry' })
+      }
+    }
+    return { deleted, failed }
   }
 
   private inferOperation(row: {

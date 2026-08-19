@@ -5,7 +5,12 @@ import { billSettlementService } from '../services/billSettlement.service.js'
 import { billReportService } from '../services/billReport.service.js'
 import { asyncHandler, getRequestId } from '../shared/utils/index.js'
 import { sendSuccess } from '../shared/responses/apiResponse.js'
-import type { CreateBillBody, ListBillsQuery, UpdateBillBody } from '../validators/bill.validator.js'
+import type {
+  BulkDeleteBillsBody,
+  CreateBillBody,
+  ListBillsQuery,
+  UpdateBillBody,
+} from '../validators/bill.validator.js'
 import type {
   CreateSettlementBody,
   UpdateSettlementBody,
@@ -41,6 +46,12 @@ export const updateBill = asyncHandler(async (req: Request, res: Response) => {
 export const deleteBill = asyncHandler(async (req: Request, res: Response) => {
   await billService.remove(String(req.params.id), req)
   sendSuccess(res, null, 'Bill deleted', HTTP_STATUS.OK, String(getRequestId(req)))
+})
+
+export const bulkDeleteBills = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as BulkDeleteBillsBody
+  const data = await billService.removeMany(body, req)
+  sendSuccess(res, data, 'Bills deleted', HTTP_STATUS.OK, String(getRequestId(req)))
 })
 
 export const listSettlements = asyncHandler(async (req: Request, res: Response) => {

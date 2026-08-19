@@ -4,6 +4,7 @@ import { bankEntryService } from '../services/bankEntry.service.js'
 import { asyncHandler, getRequestId } from '../shared/utils/index.js'
 import { sendSuccess } from '../shared/responses/apiResponse.js'
 import type {
+  BulkDeleteBankEntriesBody,
   CreateBankEntryBody,
   ListBankEntriesQuery,
   UpdateBankEntryBody,
@@ -35,4 +36,10 @@ export const updateBankEntry = asyncHandler(async (req: Request, res: Response) 
 export const deleteBankEntry = asyncHandler(async (req: Request, res: Response) => {
   await bankEntryService.remove(String(req.params.id), req)
   sendSuccess(res, null, 'Bank entry deleted', HTTP_STATUS.OK, String(getRequestId(req)))
+})
+
+export const bulkDeleteBankEntries = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as BulkDeleteBankEntriesBody
+  const data = await bankEntryService.removeMany(body, req)
+  sendSuccess(res, data, 'Bank entries deleted', HTTP_STATUS.OK, String(getRequestId(req)))
 })

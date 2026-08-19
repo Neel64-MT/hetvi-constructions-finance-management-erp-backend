@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import {
+  bulkDeleteBankEntries,
   createBankEntry,
   deleteBankEntry,
   getBankEntry,
@@ -11,6 +12,7 @@ import { requirePermissions } from '../../middleware/authorize.middleware.js'
 import { validate } from '../../middleware/validate.middleware.js'
 import { PERMISSIONS } from '../../constants/permissions.js'
 import {
+  bulkDeleteBankEntriesBodySchema,
   createBankEntryBodySchema,
   listBankEntriesQuerySchema,
   updateBankEntryBodySchema,
@@ -38,6 +40,12 @@ router.post(
   requirePermissions(PERMISSIONS.FINANCE_WRITE),
   validate({ body: createBankEntryBodySchema }),
   createBankEntry,
+)
+router.post(
+  '/bulk-delete',
+  requirePermissions(PERMISSIONS.FINANCE_WRITE),
+  validate({ body: bulkDeleteBankEntriesBodySchema }),
+  bulkDeleteBankEntries,
 )
 router.patch(
   '/:id',
