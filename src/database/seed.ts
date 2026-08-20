@@ -139,18 +139,6 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       description: 'Send and manage notifications',
     },
     {
-      code: PERMISSIONS.AUDIT_READ,
-      name: 'Read audit trail',
-      module: 'audit',
-      description: 'View audit logs',
-    },
-    {
-      code: PERMISSIONS.ACTIVITY_READ,
-      name: 'Read activity logs',
-      module: 'activity',
-      description: 'View activity logs',
-    },
-    {
       code: PERMISSIONS.SEARCH_READ,
       name: 'Global search',
       module: 'search',
@@ -209,7 +197,7 @@ export async function runSeed(client: PrismaClient): Promise<void> {
 
   // User role: same create/update rights as Admin on pages shown in the User nav
   // (Dashboard, Bank/Cash, Bills, Masters, Investors, Loans, Settings, Files/Export/Import).
-  // Admin-only (not granted): auth:manage, audit:read, activity:read, diagnostics:read.
+  // Admin-only (not granted): auth:manage, diagnostics:read.
   const userPermCodes = [
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.SETTINGS_WRITE,
