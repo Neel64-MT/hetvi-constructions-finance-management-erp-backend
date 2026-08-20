@@ -14,6 +14,7 @@ import { parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
 import { bankOperationToEntry, DEFAULT_CAPEX } from '../shared/finance/operations.js'
 import { paginatedResult } from '../shared/utils/index.js'
 import type {
+  BulkDeleteBankEntriesBody,
   CreateBankEntryBody,
   ListBankEntriesQuery,
   UpdateBankEntryBody,
@@ -85,6 +86,9 @@ export type ImportBankEntryInput = {
   title: string
   amount: number
   bankId: string
+  vendorId?: string
+  agencyId?: string
+  districtId?: string
   categoryId?: string
   subCategoryId?: string
   reference?: string
@@ -116,6 +120,9 @@ export class BankEntryService {
         entryClass: mapped.entryClass,
         flowType: mapped.flowType,
         bank: { connect: { id: body.bankId } },
+        vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
+        agency: body.agencyId ? { connect: { id: body.agencyId } } : undefined,
+        district: body.districtId ? { connect: { id: body.districtId } } : undefined,
         category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
         subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
         reference: body.reference?.trim() || null,
@@ -339,6 +346,21 @@ export class BankEntryService {
 
     await logFinanceAudit(req, AuditAction.FINANCE_DELETE, 'bank_entry', id)
     void invalidateDashboardCache()
+  }
+
+  async removeMany(body: BulkDeleteBankEntriesBody, req: Request) {
+    const ids = [...new Set(body.ids)]
+    const failed: { id: string; message: string }[] = []
+    let deleted = 0
+    for (const id of ids) {
+      try {
+        await this.remove(id, req)
+        deleted += 1
+      } catch (err) {
+        failed.push({ id, message: err instanceof Error ? err.message : 'Failed to delete entry' })
+      }
+    }
+    return { deleted, failed }
   }
 
   private inferOperation(row: {

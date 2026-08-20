@@ -43,7 +43,35 @@ export const resolveBanksBodySchema = z
   })
   .strict()
 
+export const resolveVendorsBodySchema = z
+  .object({
+    mappings: z
+      .array(
+        z.object({
+          alias: z.string().trim().min(1).max(255),
+          vendorId: z.string().uuid(),
+        }),
+      )
+      .max(200)
+      .default([]),
+    secondarySiteMappings: z
+      .array(
+        z.object({
+          alias: z.string().trim().min(1).max(255),
+          secondarySiteId: z.string().uuid(),
+        }),
+      )
+      .max(200)
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (v) => (v.mappings?.length ?? 0) + (v.secondarySiteMappings?.length ?? 0) > 0,
+    { message: 'At least one mapping is required' },
+  )
+
 export type ListImportJobsQuery = z.infer<typeof listImportJobsQuerySchema>
 export type ListImportJobRowsQuery = z.infer<typeof listImportJobRowsQuerySchema>
 export type RetryImportJobBody = z.infer<typeof retryImportJobBodySchema>
 export type ResolveBanksBody = z.infer<typeof resolveBanksBodySchema>
+export type ResolveVendorsBody = z.infer<typeof resolveVendorsBodySchema>

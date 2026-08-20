@@ -4,7 +4,6 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model User {
@@ -198,14 +197,14 @@ model District {
 
 model Agency {
   id         String       @id @default(uuid()) @db.Uuid
-  districtId String       @map("district_id") @db.Uuid
+  districtId String?      @map("district_id") @db.Uuid
   name       String       @db.VarChar(255)
   status     EntityStatus @default(active)
   deletedAt  DateTime?    @map("deleted_at") @db.Timestamptz(6)
   createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  district    District     @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  district    District?    @relation(fields: [districtId], references: [id], onDelete: Restrict)
   users       User[]
   bankEntries BankEntry[]
   cashEntries CashEntry[]
@@ -333,6 +332,7 @@ model Vendor {
   updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   cashEntries CashEntry[]
+  bankEntries BankEntry[]
   loans       Loan[]
   aliases     VendorAlias[]
   financeTransfers FinanceTransfer[]
@@ -596,6 +596,7 @@ model BankEntry {
   subCategoryId       String?      @map("sub_category_id") @db.Uuid
   agencyId            String?      @map("agency_id") @db.Uuid
   districtId          String?      @map("district_id") @db.Uuid
+  vendorId            String?      @map("vendor_id") @db.Uuid
   reference           String?      @db.VarChar(128)
   notes               String?      @db.Text
   capexOpex           CapexOpex?   @map("capex_opex")
@@ -621,6 +622,7 @@ model BankEntry {
   subCategory           SubCategory?           @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
   agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  vendor                Vendor?                @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   transfer              FinanceTransfer?       @relation("BankEntryTransfer", fields: [transferId], references: [id], onDelete: SetNull)
   bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
   investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
@@ -641,6 +643,7 @@ model BankEntry {
   @@index([categoryId], map: "bank_entries_category_id_idx")
   @@index([agencyId], map: "bank_entries_agency_id_idx")
   @@index([districtId], map: "bank_entries_district_id_idx")
+  @@index([vendorId], map: "bank_entries_vendor_id_idx")
   @@index([source], map: "bank_entries_source_idx")
   @@index([transferId], map: "bank_entries_transfer_id_idx")
   @@index([refundOfEntryId], map: "bank_entries_refund_of_entry_id_idx")

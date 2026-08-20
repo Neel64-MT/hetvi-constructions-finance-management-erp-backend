@@ -2,7 +2,6 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../../database/prisma.client.js'
 import { decimalToNumber, parseDateOnly, round2 } from '../../shared/finance/money.js'
 import { openingBalanceService } from '../openingBalance.service.js'
-import { aggregatePeriodByEntryType } from '../finance/periodSummary.js'
 
 export interface DashboardReportLineDto {
   id?: string
@@ -46,6 +45,10 @@ export const PNL_UNASSIGNED_SITE_NAME = 'Unassigned'
 export const PNL_MISCELLANEOUS_ID = '__pnl_miscellaneous__'
 export const PNL_MISCELLANEOUS_NAME = 'Miscellaneous'
 
+/** Synthetic expense line for bill commission (Secondary site costs). */
+export const PNL_COMMISSION_ID = '__pnl_commission__'
+export const PNL_COMMISSION_NAME = 'Commission'
+
 type DateRange = { fromDate: string; toDate: string }
 type SiteRef = { id: string; name: string }
 
@@ -60,13 +63,28 @@ function dateRangeWhere(range: DateRange): Prisma.DateTimeFilter {
   }
 }
 
-function operatingLedgerWhere(range: DateRange): Prisma.CashEntryWhereInput {
+function operatingLedgerWhere(range: DateRange) {
   return {
     deletedAt: null,
-    entryClass: 'operating',
-    source: { notIn: ['loan', 'investment'] },
+    entryClass: 'operating' as const,
+    source: { notIn: ['loan' as const, 'investment' as const] },
     date: dateRangeWhere(range),
   }
+}
+
+function operatingPnlWhere(range: DateRange) {
+  return {
+    ...operatingLedgerWhere(range),
+    flowType: { in: ['income' as const, 'expense' as const] },
+  }
+}
+
+type PnlLedgerGroup = {
+  siteId?: string | null
+  flowType: 'income' | 'expense' | null
+  entryType: 'credit' | 'debit'
+  categoryId: string | null
+  _sum: { amount: { toNumber(): number } | null }
 }
 
 function sectionTotal(lines: DashboardReportLineDto[]): number {
@@ -77,32 +95,90 @@ function normSiteName(name: string): string {
   return name.trim().toLowerCase()
 }
 
+/** Unique name → id; duplicate names that point at different ids are dropped. */
+export function uniqueNormNameToId(rows: Array<{ name: string; id: string }>): Map<string, string> {
+  const seen = new Map<string, { id: string; unique: boolean }>()
+  for (const row of rows) {
+    const key = normSiteName(row.name)
+    if (!key) continue
+    const prev = seen.get(key)
+    if (!prev) seen.set(key, { id: row.id, unique: true })
+    else if (prev.id !== row.id) prev.unique = false
+  }
+  const out = new Map<string, string>()
+  for (const [key, value] of seen) {
+    if (value.unique) out.set(key, value.id)
+  }
+  return out
+}
+
 /**
- * Sum bill commission in range, attributed to site via Bill.siteName ↔ Site.name.
- * Unmatched / blank site names go to Unassigned.
+ * Attribute a bill's site name to a main site for P&L.
+ * Secondary site names (and their aliases) roll up to the parent main site
+ * so commission is expense on the main site, not Unassigned.
+ */
+export function resolvePnlCommissionSiteId(
+  siteName: string | null | undefined,
+  siteIdByNormName: Map<string, string>,
+  mainSiteIdBySecondaryName: Map<string, string>,
+): string {
+  const raw = (siteName ?? '').trim()
+  if (!raw) return PNL_UNASSIGNED_SITE_ID
+  const key = raw.toLowerCase()
+  return siteIdByNormName.get(key)
+    ?? mainSiteIdBySecondaryName.get(key)
+    ?? PNL_UNASSIGNED_SITE_ID
+}
+
+/**
+ * Sum bill commission in range.
+ * Site name matches a main site, else a secondary site → parent main site.
+ * Unmatched / blank names go to Unassigned.
  */
 async function billCommissionBySiteId(
   range: DateRange,
   sites: SiteRef[],
 ): Promise<Map<string, number>> {
-  const bills = await prisma.bill.findMany({
-    where: {
-      deletedAt: null,
-      date: dateRangeWhere(range),
-      commissionAmount: { gt: 0 },
-    },
-    select: { siteName: true, commissionAmount: true },
-  })
+  const [bills, secondarySites, secondaryAliases, siteAliases] = await Promise.all([
+    prisma.bill.findMany({
+      where: {
+        deletedAt: null,
+        date: dateRangeWhere(range),
+        commissionAmount: { gt: 0 },
+      },
+      select: { siteName: true, commissionAmount: true },
+    }),
+    prisma.secondarySite.findMany({
+      where: { deletedAt: null },
+      select: { name: true, siteId: true },
+    }),
+    prisma.secondarySiteAlias.findMany({
+      select: { alias: true, secondarySite: { select: { siteId: true } } },
+    }),
+    prisma.siteAlias.findMany({
+      select: { alias: true, siteId: true },
+    }),
+  ])
 
   const siteIdByName = new Map(sites.map((s) => [normSiteName(s.name), s.id]))
+  for (const alias of siteAliases) {
+    const key = normSiteName(alias.alias)
+    if (key && !siteIdByName.has(key)) siteIdByName.set(key, alias.siteId)
+  }
+
+  const mainSiteIdBySecondaryName = uniqueNormNameToId([
+    ...secondarySites.map((s) => ({ name: s.name, id: s.siteId })),
+    ...secondaryAliases.map((a) => ({ name: a.alias, id: a.secondarySite.siteId })),
+  ])
+
   const totals = new Map<string, number>()
 
   for (const bill of bills) {
-    const raw = (bill.siteName ?? '').trim()
-    const siteKey =
-      raw && siteIdByName.has(normSiteName(raw))
-        ? siteIdByName.get(normSiteName(raw))!
-        : PNL_UNASSIGNED_SITE_ID
+    const siteKey = resolvePnlCommissionSiteId(
+      bill.siteName,
+      siteIdByName,
+      mainSiteIdBySecondaryName,
+    )
     const amount = decimalToNumber(bill.commissionAmount)
     totals.set(siteKey, round2((totals.get(siteKey) ?? 0) + amount))
   }
@@ -137,26 +213,13 @@ function groupLines(
     .sort((a, b) => b.value - a.value)
 }
 
-async function computeOperatingProfit(range: DateRange): Promise<number> {
-  const base = operatingLedgerWhere(range)
-  const [cash, bank, commissionAgg] = await Promise.all([
-    aggregatePeriodByEntryType('cash', base),
-    aggregatePeriodByEntryType('bank', base as Prisma.BankEntryWhereInput),
-    prisma.bill.aggregate({
-      where: {
-        deletedAt: null,
-        date: dateRangeWhere(range),
-        commissionAmount: { gt: 0 },
-      },
-      _sum: { commissionAmount: true },
-    }),
-  ])
-  const commissionExpense = commissionAgg._sum.commissionAmount
-    ? decimalToNumber(commissionAgg._sum.commissionAmount)
-    : 0
-  return round2(
-    cash.incomeTotal + bank.incomeTotal - cash.expenseTotal - bank.expenseTotal - commissionExpense,
-  )
+function isCommissionCategory(
+  categoryId: string | null,
+  commissionCategoryIds: Set<string>,
+  categoryNames: Map<string, string>,
+): boolean {
+  if (categoryId != null && commissionCategoryIds.has(categoryId)) return true
+  return isCommissionCategoryName(categoryId ? categoryNames.get(categoryId) : null)
 }
 
 export class DashboardReportsService {
@@ -166,8 +229,8 @@ export class DashboardReportsService {
   }
 
   private async getPnlBySite(range: DateRange): Promise<DashboardPnlDto> {
-    const where = operatingLedgerWhere(range)
-    const [sites, groups, categories] = await Promise.all([
+    const where = operatingPnlWhere(range)
+    const [sites, cashGroups, bankGroups, categories] = await Promise.all([
       prisma.site.findMany({
         where: { deletedAt: null, status: 'active' },
         select: { id: true, name: true },
@@ -175,7 +238,12 @@ export class DashboardReportsService {
       }),
       prisma.cashEntry.groupBy({
         by: ['siteId', 'flowType', 'entryType', 'categoryId'],
-        where: { ...where, flowType: { in: ['income', 'expense'] } },
+        where,
+        _sum: { amount: true },
+      }),
+      prisma.bankEntry.groupBy({
+        by: ['flowType', 'entryType', 'categoryId'],
+        where,
         _sum: { amount: true },
       }),
       prisma.category.findMany({
@@ -208,16 +276,12 @@ export class DashboardReportsService {
       if (!expenseTotals.has(siteKey)) expenseTotals.set(siteKey, 0)
     }
 
-    for (const row of groups) {
+    const applyRow = (row: PnlLedgerGroup, siteKey: string) => {
       const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
-      const siteKey = row.siteId ?? PNL_UNASSIGNED_SITE_ID
       ensureSite(siteKey)
       if (row.flowType === 'income' && row.entryType === 'credit') {
         // Commission is expense (Miscellaneous), not income — match site drill-down.
-        const isCommission =
-          (row.categoryId != null && commissionCategoryIds.has(row.categoryId)) ||
-          isCommissionCategoryName(row.categoryId ? categoryNames.get(row.categoryId) : null)
-        if (isCommission) {
+        if (isCommissionCategory(row.categoryId, commissionCategoryIds, categoryNames)) {
           expenseTotals.set(siteKey, round2((expenseTotals.get(siteKey) ?? 0) + amount))
           totalExpense += amount
         } else {
@@ -228,6 +292,14 @@ export class DashboardReportsService {
         expenseTotals.set(siteKey, round2((expenseTotals.get(siteKey) ?? 0) + amount))
         totalExpense += amount
       }
+    }
+
+    for (const row of cashGroups) {
+      applyRow(row, row.siteId ?? PNL_UNASSIGNED_SITE_ID)
+    }
+    // Bank register has no siteId — operating bank income/expense rolls into Unassigned.
+    for (const row of bankGroups) {
+      applyRow(row, PNL_UNASSIGNED_SITE_ID)
     }
 
     for (const [siteKey, amount] of commissionBySite) {
@@ -262,17 +334,24 @@ export class DashboardReportsService {
 
   private async getPnlForSite(range: DateRange, siteId: string): Promise<DashboardPnlDto> {
     const where: Prisma.CashEntryWhereInput = {
-      ...operatingLedgerWhere(range),
-      flowType: { in: ['income', 'expense'] },
+      ...operatingPnlWhere(range),
       ...(siteId === PNL_UNASSIGNED_SITE_ID ? { siteId: null } : { siteId }),
     }
+    const includeUnassignedBank = siteId === PNL_UNASSIGNED_SITE_ID
 
-    const [groups, categories, sites] = await Promise.all([
+    const [groups, bankGroups, categories, sites] = await Promise.all([
       prisma.cashEntry.groupBy({
         by: ['categoryId', 'flowType', 'entryType'],
         where,
         _sum: { amount: true },
       }),
+      includeUnassignedBank
+        ? prisma.bankEntry.groupBy({
+            by: ['categoryId', 'flowType', 'entryType'],
+            where: operatingPnlWhere(range),
+            _sum: { amount: true },
+          })
+        : Promise.resolve([]),
       prisma.category.findMany({
         where: { deletedAt: null },
         select: { id: true, name: true },
@@ -303,7 +382,7 @@ export class DashboardReportsService {
       map.set(key, row)
     }
 
-    for (const row of groups) {
+    for (const row of [...groups, ...bankGroups]) {
       const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
       if (row.flowType === 'income' && row.entryType === 'credit') {
         const catName = row.categoryId ? categoryNames.get(row.categoryId) : null
@@ -323,13 +402,22 @@ export class DashboardReportsService {
     }
 
     const billCommission = await billCommissionForSite(range, siteId, sites)
-    miscellaneous = round2(miscellaneous + billCommission)
     totalExpense = round2(totalExpense + billCommission)
 
+    // Cash commission (from commission-category entries) → Miscellaneous
     if (miscellaneous > 0) {
       expenseTotals.set(PNL_MISCELLANEOUS_ID, {
         name: PNL_MISCELLANEOUS_NAME,
         value: miscellaneous,
+      })
+    }
+
+    // Bill commission (Secondary site costs via import) → Commission
+    if (billCommission > 0) {
+      const existing = expenseTotals.get(PNL_COMMISSION_ID)
+      expenseTotals.set(PNL_COMMISSION_ID, {
+        name: PNL_COMMISSION_NAME,
+        value: round2((existing?.value ?? 0) + billCommission),
       })
     }
 
@@ -354,10 +442,10 @@ export class DashboardReportsService {
   async getBalanceSheet(range: DateRange): Promise<DashboardBalanceSheetDto> {
     const activeLoanWhere = { deletedAt: null, status: 'active' as const }
 
-    const [balances, profit, investors, investments, invTxs, loans, banks, agencies, vendors] =
+    const [balances, pnl, investors, investments, invTxs, loans, banks, agencies, vendors] =
       await Promise.all([
         openingBalanceService.getSummary(),
-        computeOperatingProfit(range),
+        this.getPnlBySite(range),
         prisma.investor.findMany({
           where: { deletedAt: null, status: 'active' },
           select: { id: true, name: true },
@@ -396,6 +484,7 @@ export class DashboardReportsService {
         }),
       ])
 
+    const profit = pnl.profit // same P&L figure shown on Profit & Loss
     const investorNames = new Map(investors.map((i) => [i.id, i.name]))
     const bankNames = new Map(banks.map((b) => [b.id, b.name]))
     const agencyNames = new Map(agencies.map((a) => [a.id, a.name]))

@@ -13,7 +13,8 @@ import {
 } from './mapping.js'
 import {
   bumpUnresolvedAgency,
-  resolveVendorId,
+  resolvePartyResolution,
+  isPartyMasterResolved,
   type VendorLookupMaps,
 } from './agencyResolve.js'
 import { resolveSite, type SiteLookupMaps } from './siteResolve.js'
@@ -167,10 +168,10 @@ export function classifyBillRegisterRow(input: ClassifyBillRowInput): BillRowOut
   mapped.commissionPercent = commissionPercent ?? 0
 
   // Collect both party and site gaps in one pass so the map popup shows everything.
-  const vendorId = resolveVendorId(mapped.partyName, maps)
+  const party = resolvePartyResolution(mapped.partyName, maps)
   const site = resolveSite(mapped.siteName, siteMaps)
-  if (!vendorId || !site) {
-    if (!vendorId) bumpUnresolvedAgency(unresolved, mapped.partyName, raw.excelRow)
+  if (!isPartyMasterResolved(mapped.partyName, maps) || !site) {
+    if (!isPartyMasterResolved(mapped.partyName, maps)) bumpUnresolvedAgency(unresolved, mapped.partyName, raw.excelRow)
     if (!site) bumpUnresolvedAgency(unresolvedSites, mapped.siteName, raw.excelRow)
     return {
       kind: 'needsMasters',
@@ -250,10 +251,9 @@ export function classifyBillRegisterRow(input: ClassifyBillRowInput): BillRowOut
     kind: 'ok',
     value: {
       ...mapped,
-      vendorId,
+      vendorId: party.vendorId ?? '',
+      agencyId: party.agencyId ?? '',
       siteId: site.id,
-      // agencyId/district filled in worker via ensureAgencyForVendor
-      agencyId: '',
       districtId: null,
       netAmount: round2(netAmount),
       gstPercent,

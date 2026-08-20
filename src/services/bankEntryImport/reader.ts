@@ -3,6 +3,9 @@ import { env } from '../../config/env.js'
 import { ValidationAppError } from '../../shared/exceptions/AppError.js'
 import { SHEET1_HEADER_ROW, SHEET1_HEADERS, type ImportRawRow } from './types.js'
 
+/** Columns that may be absent in older files — absence is not an error. */
+const OPTIONAL_HEADERS = new Set(['type'])
+
 function cellToString(value: unknown): string {
   if (value == null || value === '') return ''
   if (value instanceof Date) {
@@ -67,7 +70,7 @@ export async function readSheet1Workbook(buffer: Buffer): Promise<{
 
   const expected = SHEET1_HEADERS.map((h) => normalizeHeader(h))
   const found = headers.map((h) => normalizeHeader(h))
-  const missing = expected.filter((e) => !found.includes(e))
+  const missing = expected.filter((e) => !found.includes(e) && !OPTIONAL_HEADERS.has(e))
   if (missing.length) {
     throw new ValidationAppError('Sheet1 headers do not match Bank Payment Register format', [
       {

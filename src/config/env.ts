@@ -45,7 +45,7 @@ const envSchema = z.object({
   JWT_AUDIENCE: z.string().min(1).default('finerp-client'),
 
   REFRESH_COOKIE_NAME: z.string().min(1).default('finerp_refresh'),
-  REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default('7d'),
+  REFRESH_TOKEN_EXPIRES_IN: z.string().min(1).default('1d'),
   REFRESH_TOKEN_REMEMBER_EXPIRES_IN: z.string().min(1).default('30d'),
   REFRESH_TOKEN_BYTES: z.coerce.number().int().min(32).max(128).default(64),
 
@@ -245,7 +245,7 @@ function parseEnv(): Env {
     UPLOAD_DIR: data.UPLOAD_DIR,
     IMPORT_MAX_ROWS: data.IMPORT_MAX_ROWS,
     IMPORT_ENTRY_MAX_ROWS:
-      data.IMPORT_ENTRY_MAX_ROWS ?? data.IMPORT_BANK_ENTRY_MAX_ROWS ?? 200,
+      data.IMPORT_ENTRY_MAX_ROWS ?? data.IMPORT_BANK_ENTRY_MAX_ROWS ?? 500,
     IMPORT_BATCH_SIZE: data.IMPORT_BATCH_SIZE,
     VIRUS_SCAN_ENABLED: data.VIRUS_SCAN_ENABLED,
     EMAIL_ENABLED: data.EMAIL_ENABLED,

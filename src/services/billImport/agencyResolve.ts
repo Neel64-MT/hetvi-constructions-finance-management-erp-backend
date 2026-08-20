@@ -1,10 +1,16 @@
 import { prisma } from '../../database/prisma.client.js'
 import type { AgencyAliasMap, UnresolvedAgencyAlias } from './types.js'
 
-/** Vendor lookup for Excel Party names (alias map values are vendor IDs). */
+/** Vendor / agency lookup for Excel Party names (alias map values are vendor IDs). */
 export type VendorLookupMaps = {
   vendorsByName: Map<string, { id: string; name: string }>
+  agenciesByName: Map<string, { id: string; name: string }>
   aliasToVendorId: AgencyAliasMap
+}
+
+export type PartyMasterResolution = {
+  vendorId?: string
+  agencyId?: string
 }
 
 function norm(s: string): string {
@@ -12,8 +18,12 @@ function norm(s: string): string {
 }
 
 export async function loadVendorLookupMaps(aliasMap: AgencyAliasMap = {}): Promise<VendorLookupMaps> {
-  const [vendors, aliases] = await Promise.all([
+  const [vendors, agencies, aliases] = await Promise.all([
     prisma.vendor.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: { id: true, name: true },
+    }),
+    prisma.agency.findMany({
       where: { deletedAt: null, status: 'active' },
       select: { id: true, name: true },
     }),
@@ -25,6 +35,14 @@ export async function loadVendorLookupMaps(aliasMap: AgencyAliasMap = {}): Promi
   const vendorsByName = new Map(
     vendors.map((v) => [norm(v.name), { id: v.id, name: v.name }]),
   )
+
+  const agenciesByName = new Map<string, { id: string; name: string }>()
+  for (const agency of agencies) {
+    const key = norm(agency.name)
+    if (key && !agenciesByName.has(key)) {
+      agenciesByName.set(key, { id: agency.id, name: agency.name })
+    }
+  }
 
   const aliasToVendorId: AgencyAliasMap = { ...aliasMap }
   for (const a of aliases) {
@@ -40,18 +58,34 @@ export async function loadVendorLookupMaps(aliasMap: AgencyAliasMap = {}): Promi
     }
   }
 
-  return { vendorsByName, aliasToVendorId }
+  return { vendorsByName, agenciesByName, aliasToVendorId }
+}
+
+export function resolvePartyResolution(
+  partyName: string,
+  maps: VendorLookupMaps,
+): PartyMasterResolution {
+  const key = norm(partyName)
+  if (!key) return {}
+  const aliasId = maps.aliasToVendorId[key]
+  if (aliasId) return { vendorId: aliasId }
+  const vendor = maps.vendorsByName.get(key)
+  if (vendor) return { vendorId: vendor.id }
+  const agency = maps.agenciesByName.get(key)
+  if (agency) return { agencyId: agency.id }
+  return {}
+}
+
+export function isPartyMasterResolved(partyName: string, maps: VendorLookupMaps): boolean {
+  const resolved = resolvePartyResolution(partyName, maps)
+  return Boolean(resolved.vendorId || resolved.agencyId)
 }
 
 export function resolveVendorId(
   partyName: string,
   maps: VendorLookupMaps,
 ): string | undefined {
-  const key = norm(partyName)
-  if (!key) return undefined
-  const aliasId = maps.aliasToVendorId[key]
-  if (aliasId) return aliasId
-  return maps.vendorsByName.get(key)?.id
+  return resolvePartyResolution(partyName, maps).vendorId
 }
 
 export function bumpUnresolvedAgency(
@@ -94,7 +128,7 @@ export async function validateActiveVendor(vendorId: string): Promise<void> {
  */
 export async function ensureAgencyForVendor(
   vendorId: string,
-): Promise<{ agencyId: string; districtId: string; vendorName: string }> {
+): Promise<{ agencyId: string; districtId: string | null; vendorName: string }> {
   const vendor = await prisma.vendor.findFirst({
     where: { id: vendorId, deletedAt: null, status: 'active' },
     select: { id: true, name: true },
@@ -112,22 +146,79 @@ export async function ensureAgencyForVendor(
     return { agencyId: existing.id, districtId: existing.districtId, vendorName: vendor.name }
   }
 
-  const district = await prisma.district.findFirst({
-    where: { deletedAt: null, status: 'active' },
-    orderBy: { name: 'asc' },
-    select: { id: true },
-  })
-  if (!district) {
-    throw new Error('No active district available to create party agency for vendor')
-  }
-
   const agency = await prisma.agency.create({
     data: {
       name: vendor.name,
-      districtId: district.id,
       status: 'active',
     },
     select: { id: true, districtId: true },
   })
   return { agencyId: agency.id, districtId: agency.districtId, vendorName: vendor.name }
+}
+
+/**
+ * Bank/bill imports store vendorId on entries. When Party matches Agency master only,
+ * find or create a matching Vendor with the same name.
+ */
+export async function ensureVendorForAgency(
+  agencyId: string,
+): Promise<{ vendorId: string; agencyId: string; districtId: string | null; agencyName: string }> {
+  const agency = await prisma.agency.findFirst({
+    where: { id: agencyId, deletedAt: null, status: 'active' },
+    select: { id: true, name: true, districtId: true },
+  })
+  if (!agency) throw new Error('Agency not found or inactive')
+
+  const existingVendor = await prisma.vendor.findFirst({
+    where: {
+      deletedAt: null,
+      name: { equals: agency.name, mode: 'insensitive' },
+    },
+    select: { id: true },
+  })
+  if (existingVendor) {
+    return {
+      vendorId: existingVendor.id,
+      agencyId: agency.id,
+      districtId: agency.districtId,
+      agencyName: agency.name,
+    }
+  }
+
+  const vendor = await prisma.vendor.create({
+    data: {
+      name: agency.name,
+      status: 'active',
+    },
+    select: { id: true },
+  })
+  return {
+    vendorId: vendor.id,
+    agencyId: agency.id,
+    districtId: agency.districtId,
+    agencyName: agency.name,
+  }
+}
+
+/** Resolve vendor/agency ids for bank or bill import rows. */
+export async function resolveImportPartyLinks(
+  item: { vendorId?: string; agencyId?: string },
+): Promise<{ vendorId: string; agencyId: string; districtId?: string | null }> {
+  if (item.vendorId) {
+    const agency = await ensureAgencyForVendor(item.vendorId)
+    return {
+      vendorId: item.vendorId,
+      agencyId: agency.agencyId,
+      districtId: agency.districtId,
+    }
+  }
+  if (item.agencyId) {
+    const vendor = await ensureVendorForAgency(item.agencyId)
+    return {
+      vendorId: vendor.vendorId,
+      agencyId: vendor.agencyId,
+      districtId: vendor.districtId,
+    }
+  }
+  throw new Error('Party not resolved')
 }

@@ -21,6 +21,7 @@ function raw(excelRow: number, cells: Record<string, string>): ImportRawRow {
 function vendorMaps(partial?: Partial<VendorLookupMaps>): VendorLookupMaps {
   return {
     vendorsByName: new Map([['abd', { id: 'vendor-abd', name: 'ABD' }]]),
+    agenciesByName: new Map(),
     aliasToVendorId: {},
     ...partial,
   }

@@ -6,7 +6,7 @@ export type LookupItem = {
   id: string
   name: string
   status: string
-  districtId?: string
+  districtId?: string | null
   categoryId?: string
   parentSiteId?: string | null
 }
@@ -14,7 +14,7 @@ export type LookupItem = {
 export type MasterLookupsBundle = {
   banks: LookupItem[]
   districts: LookupItem[]
-  agencies: Array<LookupItem & { districtId: string }>
+  agencies: Array<LookupItem & { districtId: string | null }>
   categories: LookupItem[]
   subCategories: Array<LookupItem & { categoryId: string }>
   sites: LookupItem[]

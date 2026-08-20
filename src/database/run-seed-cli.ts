@@ -1,11 +1,6 @@
 import 'dotenv/config'
-import { PrismaClient } from '@prisma/client'
-import { syncDatabaseUrlFromEnv } from '../config/databaseUrl.js'
+import { prisma } from './prisma.client.js'
 import { runSeed } from './seed.js'
-
-syncDatabaseUrlFromEnv()
-
-const prisma = new PrismaClient()
 
 runSeed(prisma)
   .then(async () => {
