@@ -11,10 +11,18 @@ import {
   parsePositiveAmount,
   parseSheet1Date,
 } from '../../src/services/bankEntryImport/sheet1Helpers.js'
-import type { ImportRawRow } from '../../src/services/bankEntryImport/types.js'
+import type { ImportRawRow, UnresolvedVendorAlias } from '../../src/services/bankEntryImport/types.js'
 
 function raw(excelRow: number, cells: Record<string, string>): ImportRawRow {
   return { excelRow, cells }
+}
+
+function emptyVendorMaps() {
+  return {
+    vendorsByName: new Map<string, { id: string; name: string }>(),
+    agenciesByName: new Map<string, { id: string; name: string }>(),
+    aliasToVendorId: {} as Record<string, string>,
+  }
 }
 
 function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
@@ -26,6 +34,9 @@ function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
       ['kotak-1', { id: 'bank-kotak', name: 'Kotak-1', status: 'active' }],
     ]),
     aliasesByName: new Map([['legacy-kotak', 'bank-kotak']]),
+    vendorMaps: emptyVendorMaps(),
+    secondarySitesByName: new Map(),
+    secondarySitesById: new Map(),
     ...partial,
   }
 }
@@ -78,6 +89,7 @@ describe('Sheet1 classify', () => {
     'Details-T': 'Invoice pay',
     Contractor: 'X',
     'Site Name': 'Site A',
+    Type: 'Site',
     Ref: 'Ravi',
     Paymentor: 'Admin',
     'CAP/OP': 'Opex',
@@ -88,12 +100,15 @@ describe('Sheet1 classify', () => {
     const outcome = classifySheet1Row(raw(4, baseCells), masters(), new Set())
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok') {
-      expect(outcome.value.operation).toBe('expense')
-      expect(outcome.value.amount).toBe(1500)
-      expect(outcome.value.bankId).toBe('bank-hdfc')
-      expect(outcome.value.notes).toBe('Subtitle: Invoice pay')
-      expect(outcome.value.reference).toBe('Ravi')
-      expect(outcome.value.capexOpex).toBe('opex')
+      expect(outcome.value.kind).toBe('bank')
+      if (outcome.value.kind === 'bank') {
+        expect(outcome.value.operation).toBe('expense')
+        expect(outcome.value.amount).toBe(1500)
+        expect(outcome.value.bankId).toBe('bank-hdfc')
+        expect(outcome.value.notes).toBe('Subtitle: Invoice pay')
+        expect(outcome.value.reference).toBe('Ravi')
+        expect(outcome.value.capexOpex).toBe('opex')
+      }
     }
   })
 
@@ -104,13 +119,26 @@ describe('Sheet1 classify', () => {
       new Set(),
     )
     expect(outcome.kind).toBe('ok')
-    if (outcome.kind === 'ok') {
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
       expect(outcome.value.operation).toBe('income')
       expect(outcome.value.amount).toBe(900)
     }
   })
 
-  it('fails when both Income and Expense filled', () => {
+  it('treats 0 as empty so XOR still works', () => {
+    const outcome = classifySheet1Row(
+      raw(4, { ...baseCells, Income: '0', Expense: '1500' }),
+      masters(),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.operation).toBe('expense')
+      expect(outcome.value.amount).toBe(1500)
+    }
+  })
+
+  it('fails when both Income and Expense filled with non-zero', () => {
     const outcome = classifySheet1Row(
       raw(4, { ...baseCells, Income: '10', Expense: '20' }),
       masters(),
@@ -128,7 +156,17 @@ describe('Sheet1 classify', () => {
     expect(outcome.kind).toBe('fail')
   })
 
-  it('skips Cash W/d rows', () => {
+  it('skips Opening rows', () => {
+    const outcome = classifySheet1Row(
+      raw(4, { ...baseCells, Date: '', 'Party Name': 'Opening', Type: '' }),
+      masters(),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('skip')
+    if (outcome.kind === 'skip') expect(outcome.reason).toMatch(/OPENING/i)
+  })
+
+  it('skips Cash W/d rows unless Type is TRF', () => {
     const outcome = classifySheet1Row(
       raw(4, { ...baseCells, 'Party Name': 'Cash W/d' }),
       masters(),
@@ -183,10 +221,151 @@ describe('Sheet1 classify', () => {
       new Set(),
     )
     expect(outcome.kind).toBe('ok')
-    if (outcome.kind === 'ok') {
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
       expect(outcome.value.categoryId).toBe('cat-1')
       expect(outcome.value.subCategoryId).toBe('sub-1')
     }
+  })
+
+  it('pauses unmatched Party Name by collecting unresolved vendors', () => {
+    const unresolvedVendors = new Map<string, UnresolvedVendorAlias>()
+    const outcome = classifySheet1Row(
+      raw(4, baseCells),
+      masters(),
+      new Set(),
+      new Map(),
+      unresolvedVendors,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.vendorId).toBeUndefined()
+    }
+    expect(unresolvedVendors.has('acme supplies')).toBe(true)
+  })
+
+  it('resolves Party Name against vendor master', () => {
+    const maps = masters({
+      vendorMaps: {
+        vendorsByName: new Map([['acme supplies', { id: 'ven-1', name: 'Acme Supplies' }]]),
+        agenciesByName: new Map(),
+        aliasToVendorId: {},
+      },
+    })
+    const unresolvedVendors = new Map<string, UnresolvedVendorAlias>()
+    const outcome = classifySheet1Row(raw(4, baseCells), maps, new Set(), new Map(), unresolvedVendors)
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.vendorId).toBe('ven-1')
+    }
+    expect(unresolvedVendors.size).toBe(0)
+  })
+
+  it('resolves Party Name against agency master when vendor is missing', () => {
+    const maps = masters({
+      vendorMaps: {
+        vendorsByName: new Map(),
+        agenciesByName: new Map([['acme supplies', { id: 'agy-1', name: 'Acme Supplies' }]]),
+        aliasToVendorId: {},
+      },
+    })
+    const unresolvedVendors = new Map<string, UnresolvedVendorAlias>()
+    const outcome = classifySheet1Row(raw(4, baseCells), maps, new Set(), new Map(), unresolvedVendors)
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.vendorId).toBeUndefined()
+      expect(outcome.value.agencyId).toBe('agy-1')
+    }
+    expect(unresolvedVendors.size).toBe(0)
+  })
+
+  it('routes Type=Secondary to a Bill Register payload', () => {
+    const maps = masters({
+      vendorMaps: {
+        vendorsByName: new Map([['heer construction', { id: 'ven-h', name: 'Heer Construction' }]]),
+        agenciesByName: new Map(),
+        aliasToVendorId: {},
+      },
+      secondarySitesByName: new Map([
+        ['inhona', { id: 'ss-1', siteId: 'site-1', mainSiteName: 'Main Camp' }],
+      ]),
+    })
+    const outcome = classifySheet1Row(
+      raw(10, {
+        ...baseCells,
+        'Party Name': 'Heer Construction',
+        Expense: '25000',
+        Type: 'Secondary',
+        'Site Name': 'Inhona',
+        Particular: 'Sub Work',
+      }),
+      maps,
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'secondary') {
+      expect(outcome.value.amount).toBe(25000)
+      expect(outcome.value.vendorId).toBe('ven-h')
+      expect(outcome.value.mainSiteName).toBe('Main Camp')
+      expect(outcome.value.secondarySiteId).toBe('ss-1')
+    }
+  })
+
+  it('fails Secondary rows that are income', () => {
+    const outcome = classifySheet1Row(
+      raw(10, { ...baseCells, Income: '100', Expense: '', Type: 'Secondary' }),
+      masters(),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('fail')
+  })
+
+  it('routes Type=TRF income to cash-to-bank and does not require vendor', () => {
+    const unresolvedVendors = new Map<string, UnresolvedVendorAlias>()
+    const outcome = classifySheet1Row(
+      raw(12, {
+        ...baseCells,
+        'Party Name': 'ICICI Bank (CC-230951000022)',
+        Income: '30000',
+        Expense: '0',
+        Type: 'TRF',
+        'Bank Type': 'Kotak-1',
+      }),
+      masters(),
+      new Set(),
+      new Map(),
+      unresolvedVendors,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'trf') {
+      expect(outcome.value.operation).toBe('income')
+      expect(outcome.value.amount).toBe(30000)
+      expect(outcome.value.bankId).toBe('bank-kotak')
+    }
+    expect(unresolvedVendors.size).toBe(0)
+  })
+
+  it('routes Type=TRF expense to bank-to-cash', () => {
+    const outcome = classifySheet1Row(
+      raw(12, {
+        ...baseCells,
+        Type: 'TRF',
+        Income: '',
+        Expense: '5000',
+      }),
+      masters(),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'trf') {
+      expect(outcome.value.operation).toBe('expense')
+      expect(outcome.value.amount).toBe(5000)
+    }
+  })
+
+  it('maps Type as optional — blank Type is a normal bank row', () => {
+    const outcome = classifySheet1Row(raw(4, { ...baseCells, Type: '' }), masters(), new Set())
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('bank')
   })
 })
 
@@ -205,5 +384,27 @@ describe('Sr.No uniqueness', () => {
       mapRawToSheet1(raw(5, { 'Sr.No': '', Date: '02-01-2026', 'Party Name': 'B' })),
     ]
     expect(checkSrNoDuplicates(rows)).toBeNull()
+  })
+})
+
+describe('P&L commission line', () => {
+  it('uses Commission rather than Miscellaneous for bill commission', async () => {
+    const src = await import('../../src/services/dashboard/dashboardReports.service.js')
+    expect(src.PNL_COMMISSION_NAME).toBe('Commission')
+    expect(src.PNL_MISCELLANEOUS_NAME).toBe('Miscellaneous')
+  })
+
+  it('rolls secondary site names up to the parent main site', async () => {
+    const src = await import('../../src/services/dashboard/dashboardReports.service.js')
+    const mainSites = new Map([['main camp', 'site-1']])
+    const secondaryToMain = src.uniqueNormNameToId([
+      { name: 'Inhona', id: 'site-1' },
+      { name: 'inhona-alias', id: 'site-1' },
+    ])
+    expect(src.resolvePnlCommissionSiteId('Inhona', mainSites, secondaryToMain)).toBe('site-1')
+    expect(src.resolvePnlCommissionSiteId('Main Camp', mainSites, secondaryToMain)).toBe('site-1')
+    expect(src.resolvePnlCommissionSiteId('Unknown', mainSites, secondaryToMain)).toBe(
+      src.PNL_UNASSIGNED_SITE_ID,
+    )
   })
 })

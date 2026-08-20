@@ -3,7 +3,7 @@ import { prisma } from '../database/prisma.client.js'
 
 const activeOnly: Prisma.AgencyWhereInput = { deletedAt: null }
 
-export type AgencyWithDistrict = Agency & { district: { id: string; name: string } }
+export type AgencyWithDistrict = Agency & { district: { id: string; name: string } | null }
 
 export class AgencyRepository {
   list(where: Prisma.AgencyWhereInput, skip: number, take: number, orderBy: Prisma.AgencyOrderByWithRelationInput) {
@@ -26,11 +26,11 @@ export class AgencyRepository {
     })
   }
 
-  findByDistrictAndName(districtId: string, name: string): Promise<Agency | null> {
+  findByDistrictAndName(districtId: string | null | undefined, name: string): Promise<Agency | null> {
     return prisma.agency.findFirst({
       where: {
         ...activeOnly,
-        districtId,
+        districtId: districtId ?? null,
         name: { equals: name.trim(), mode: 'insensitive' },
       },
     })

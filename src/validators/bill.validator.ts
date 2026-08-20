@@ -64,6 +64,21 @@ export const updateBillBodySchema = billBodyBase
   })
   .strict()
 
+export const bulkDeleteBillsBodySchema = z
+  .object({
+    ids: z.array(z.string().uuid()).max(200).optional(),
+    agencyIds: z.array(z.string().uuid()).max(50).optional(),
+    direction: billDirectionSchema.optional(),
+    fromDate: dateOnlySchema.optional(),
+    toDate: dateOnlySchema.optional(),
+    siteName: z.string().trim().min(1).max(255).optional(),
+  })
+  .strict()
+  .refine((d) => (d.ids && d.ids.length > 0) || (d.agencyIds && d.agencyIds.length > 0), {
+    message: 'Provide ids or agencyIds',
+  })
+
 export type ListBillsQuery = z.infer<typeof listBillsQuerySchema>
 export type CreateBillBody = z.infer<typeof createBillBodySchema>
 export type UpdateBillBody = z.infer<typeof updateBillBodySchema>
+export type BulkDeleteBillsBody = z.infer<typeof bulkDeleteBillsBodySchema>

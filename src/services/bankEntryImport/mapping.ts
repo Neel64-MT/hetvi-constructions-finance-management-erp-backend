@@ -13,8 +13,9 @@ const ALIASES: Record<keyof Omit<Sheet1MappedRow, 'excelRow' | 'cells'>, string[
   detailsT: ['details-t', 'details t', 'detail-t'],
   contractor: ['contractor'],
   siteName: ['site name'],
+  rowType: ['type'],
   ref: ['ref'],
-  paymentor: ['paymentor', 'paymentor'],
+  paymentor: ['paymentor'],
   capOp: ['cap/op', 'cap op', 'capex/opex'],
   bankType: ['bank type'],
 }
@@ -48,6 +49,7 @@ export function mapRawToSheet1(row: ImportRawRow): Sheet1MappedRow {
     detailsT: pick(c, ALIASES.detailsT),
     contractor: pick(c, ALIASES.contractor),
     siteName: pick(c, ALIASES.siteName),
+    rowType: pick(c, ALIASES.rowType),
     ref: pick(c, ALIASES.ref),
     paymentor: pick(c, ALIASES.paymentor),
     capOp: pick(c, ALIASES.capOp),

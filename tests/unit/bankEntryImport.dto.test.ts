@@ -60,6 +60,24 @@ describe('mapImportJobDto', () => {
     expect(dto.canRetry).toBe(false)
   })
 
+  it('flags needs_master_mapping for party mapping resume', () => {
+    const dto = mapImportJobDto({
+      ...base,
+      status: 'needs_master_mapping',
+      mapping: {
+        unresolvedVendors: [{ alias: 'Heer Construction', rowCount: 2, sampleRows: [8, 9] }],
+      },
+      lastError: '1 Party Name(s) need mapping',
+      failedCount: 0,
+      skippedCount: 1,
+      successCount: 0,
+    })
+    expect(dto.needsVendorMapping).toBe(true)
+    expect(dto.canResume).toBe(true)
+    expect(dto.canCancel).toBe(true)
+    expect(dto.unresolvedVendors).toHaveLength(1)
+  })
+
   it('marks retry/error report on terminal partial', () => {
     const dto = mapImportJobDto({
       ...base,

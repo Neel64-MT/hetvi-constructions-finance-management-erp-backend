@@ -22,8 +22,13 @@ import type {
   ListImportJobRowsQuery,
   ListImportJobsQuery,
   ResolveBanksBody,
+  ResolveVendorsBody,
   RetryImportJobBody,
 } from '../../validators/bankEntryImport.validator.js'
+import { validateActiveVendor, parseVendorAliasMap } from '../billImport/agencyResolve.js'
+import { upsertVendorAlias } from '../cashEntryImport/masterResolve.js'
+import { upsertSecondarySiteAlias, validateActiveSecondarySite } from '../cashEntryImport/secondarySiteResolve.js'
+import type { Prisma } from '@prisma/client'
 import {
   BANK_ENTRY_IMPORT_MODULE,
   BANK_ENTRY_IMPORT_RESOURCE,
@@ -224,6 +229,97 @@ export class BankEntryImportService {
     return this.getUnresolvedBanks(jobId, userId)
   }
 
+  async getUnresolvedVendors(jobId: string, userId: string) {
+    const job = await importJobRepository.findById(jobId)
+    if (!job || job.resource !== BANK_ENTRY_IMPORT_RESOURCE) {
+      throw new NotFoundError('Import job not found')
+    }
+    if (job.createdById && job.createdById !== userId) {
+      throw new NotFoundError('Import job not found')
+    }
+    const mapping = (job.mapping ?? {}) as Record<string, unknown>
+    const unresolvedVendors = (mapping.unresolvedVendors as unknown[]) ?? []
+    const unresolvedSecondarySites = (mapping.unresolvedSecondarySites as unknown[]) ?? []
+    return {
+      jobId,
+      status: job.status,
+      unresolvedVendors,
+      unresolvedSecondarySites,
+    }
+  }
+
+  async resolveVendors(jobId: string, userId: string, body: ResolveVendorsBody, req: Request) {
+    const job = await importJobRepository.findById(jobId)
+    if (!job || job.resource !== BANK_ENTRY_IMPORT_RESOURCE) {
+      throw new NotFoundError('Import job not found')
+    }
+    if (job.createdById && job.createdById !== userId) {
+      throw new NotFoundError('Import job not found')
+    }
+    if (job.status !== 'needs_master_mapping') {
+      throw new ConflictError('Job is not waiting for vendor mapping', { status: job.status })
+    }
+
+    for (const m of body.mappings ?? []) {
+      await validateActiveVendor(m.vendorId)
+      await upsertVendorAlias(m.alias, m.vendorId)
+    }
+    for (const m of body.secondarySiteMappings ?? []) {
+      await validateActiveSecondarySite(m.secondarySiteId)
+      await upsertSecondarySiteAlias(m.alias, m.secondarySiteId)
+    }
+
+    const mapping = (job.mapping ?? {}) as Record<string, unknown>
+    const existing = parseVendorAliasMap(mapping)
+    for (const m of body.mappings ?? []) {
+      existing[m.alias.trim().toLowerCase()] = m.vendorId
+    }
+    const existingSecondary = (
+      mapping.secondarySiteAliases && typeof mapping.secondarySiteAliases === 'object'
+        ? { ...(mapping.secondarySiteAliases as Record<string, string>) }
+        : {}
+    )
+    for (const m of body.secondarySiteMappings ?? []) {
+      existingSecondary[m.alias.trim().toLowerCase()] = m.secondarySiteId
+    }
+
+    const unresolvedVendors = (mapping.unresolvedVendors as Array<{ alias: string }>) ?? []
+    const mappedAliases = new Set((body.mappings ?? []).map((m) => m.alias.trim().toLowerCase()))
+    const remainingVendors = unresolvedVendors.filter(
+      (u) => !mappedAliases.has(String(u.alias).trim().toLowerCase()),
+    )
+
+    const unresolvedSecondary = (mapping.unresolvedSecondarySites as Array<{ alias: string }>) ?? []
+    const mappedSites = new Set((body.secondarySiteMappings ?? []).map((m) => m.alias.trim().toLowerCase()))
+    const remainingSecondary = unresolvedSecondary.filter(
+      (u) => !mappedSites.has(String(u.alias).trim().toLowerCase()),
+    )
+
+    const remainingCount = remainingVendors.length + remainingSecondary.length
+    await importJobRepository.update(jobId, {
+      mapping: {
+        ...mapping,
+        vendorAliases: existing,
+        secondarySiteAliases: existingSecondary,
+        unresolvedVendors: remainingVendors,
+        unresolvedSecondarySites: remainingSecondary,
+      } as unknown as Prisma.InputJsonValue,
+      lastError: remainingCount > 0 ? `${remainingCount} value(s) still need mapping` : null,
+    })
+
+    await logActivity({
+      req,
+      category: 'user',
+      action: 'import.bank_entries.resolve_vendors',
+      module: 'import',
+      resourceType: 'ImportJob',
+      resourceId: jobId,
+      message: `Resolved ${(body.mappings ?? []).length} party name(s) and ${(body.secondarySiteMappings ?? []).length} secondary site(s)`,
+    })
+
+    return this.getUnresolvedVendors(jobId, userId)
+  }
+
   async resume(jobId: string, userId: string, req: Request) {
     const job = await importJobRepository.findById(jobId)
     if (!job || job.resource !== BANK_ENTRY_IMPORT_RESOURCE) {
@@ -232,15 +328,28 @@ export class BankEntryImportService {
     if (job.createdById && job.createdById !== userId) {
       throw new NotFoundError('Import job not found')
     }
-    if (job.status !== 'needs_bank_mapping') {
+    if (job.status !== 'needs_bank_mapping' && job.status !== 'needs_master_mapping') {
       throw new ConflictError('Job cannot be resumed in current status', { status: job.status })
     }
 
-    const remaining = (job.unresolvedBanks as unknown[]) ?? []
-    if (remaining.length > 0) {
-      throw new ValidationAppError('Unresolved Bank Type values remain', [
-        { field: 'mappings', message: 'Map all Bank Type aliases before resume' },
-      ])
+    if (job.status === 'needs_bank_mapping') {
+      const remaining = (job.unresolvedBanks as unknown[]) ?? []
+      if (remaining.length > 0) {
+        throw new ValidationAppError('Unresolved Bank Type values remain', [
+          { field: 'mappings', message: 'Map all Bank Type aliases before resume' },
+        ])
+      }
+    }
+
+    if (job.status === 'needs_master_mapping') {
+      const mapping = (job.mapping ?? {}) as Record<string, unknown>
+      const remainingVendors = (mapping.unresolvedVendors as unknown[]) ?? []
+      const remainingSecondary = (mapping.unresolvedSecondarySites as unknown[]) ?? []
+      if (remainingVendors.length > 0 || remainingSecondary.length > 0) {
+        throw new ValidationAppError('Unresolved Party Names or secondary sites remain', [
+          { field: 'mappings', message: 'Map all Party Names and secondary sites before resume' },
+        ])
+      }
     }
 
     await importJobRepository.update(jobId, {
@@ -277,7 +386,7 @@ export class BankEntryImportService {
     if (job.createdById && job.createdById !== userId) {
       throw new NotFoundError('Import job not found')
     }
-    if (!['queued', 'processing', 'needs_bank_mapping'].includes(job.status)) {
+    if (!['queued', 'processing', 'needs_bank_mapping', 'needs_master_mapping'].includes(job.status)) {
       throw new ConflictError('Import job cannot be cancelled in current status', {
         status: job.status,
       })

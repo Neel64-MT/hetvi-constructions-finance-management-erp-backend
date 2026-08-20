@@ -61,6 +61,11 @@ export const updateCashEntryBodySchema = cashEntryBodyBase
   })
   .strict()
 
+export const bulkDeleteCashEntriesBodySchema = z
+  .object({ ids: z.array(z.string().uuid()).min(1).max(200) })
+  .strict()
+
 export type ListCashEntriesQuery = z.infer<typeof listCashEntriesQuerySchema>
 export type CreateCashEntryBody = z.infer<typeof createCashEntryBodySchema>
 export type UpdateCashEntryBody = z.infer<typeof updateCashEntryBodySchema>
+export type BulkDeleteCashEntriesBody = z.infer<typeof bulkDeleteCashEntriesBodySchema>

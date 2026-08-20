@@ -2,6 +2,7 @@ import { Router } from 'express'
 import {
   createBill,
   createSettlement,
+  bulkDeleteBills,
   deleteBill,
   deleteSettlement,
   getBill,
@@ -21,6 +22,7 @@ import { requirePermissions } from '../../middleware/authorize.middleware.js'
 import { validate } from '../../middleware/validate.middleware.js'
 import { PERMISSIONS } from '../../constants/permissions.js'
 import {
+  bulkDeleteBillsBodySchema,
   createBillBodySchema,
   listBillsQuerySchema,
   updateBillBodySchema,
@@ -84,6 +86,12 @@ router.post(
   requirePermissions(PERMISSIONS.BILLS_WRITE),
   validate({ body: createBillBodySchema }),
   createBill,
+)
+router.post(
+  '/bulk-delete',
+  requirePermissions(PERMISSIONS.BILLS_WRITE),
+  validate({ body: bulkDeleteBillsBodySchema }),
+  bulkDeleteBills,
 )
 router.get(
   '/:id',

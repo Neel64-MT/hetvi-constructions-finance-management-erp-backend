@@ -7,7 +7,7 @@ export const listAgenciesQuerySchema = masterListQuerySchema(['name', 'createdAt
 
 export const createAgencyBodySchema = z
   .object({
-    districtId: z.string().uuid(),
+    districtId: z.string().uuid().optional().nullable(),
     name: z.string().trim().min(1).max(255),
     status: entityStatusSchema.optional(),
   })

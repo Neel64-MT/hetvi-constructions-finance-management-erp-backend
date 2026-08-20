@@ -25,7 +25,8 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@prisma/client": "^6.19.0",
+    "@prisma/adapter-pg": "^7.9.1",
+    "@prisma/client": "^7.9.1",
     "argon2": "^0.43.0",
     "bullmq": "^5.80.11",
     "cookie-parser": "^1.4.7",
@@ -41,6 +42,7 @@
     "multer": "^2.2.0",
     "node-cron": "^4.6.0",
     "pdfkit": "^0.19.1",
+    "pg": "^8.23.0",
     "pino": "^9.9.0",
     "pino-http": "^10.5.0",
     "rate-limit-redis": "^4.2.0",
@@ -57,6 +59,7 @@
     "@types/node": "^24.1.0",
     "@types/node-cron": "^3.0.11",
     "@types/pdfkit": "^0.17.6",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "eslint": "^9.32.0",
     "eslint-config-prettier": "^10.1.8",

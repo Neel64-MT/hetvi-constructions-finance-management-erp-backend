@@ -1,8 +1,13 @@
+import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '@prisma/client'
+import { Pool } from 'pg'
 import { env } from '../config/env.js'
 import { logger } from '../config/logger.js'
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient }
+const globalForPrisma = globalThis as unknown as {
+  prisma?: PrismaClient
+  pgPool?: Pool
+}
 
 const logLevels: Array<'query' | 'warn' | 'error'> = env.LOG_SQL
   ? ['query', 'warn', 'error']
@@ -10,11 +15,26 @@ const logLevels: Array<'query' | 'warn' | 'error'> = env.LOG_SQL
     ? ['warn', 'error']
     : ['error']
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
+function createPgPool(): Pool {
+  return new Pool({
+    connectionString: env.DATABASE_URL,
+    max: env.DB_POOL_MAX,
+  })
+}
+
+function createPrismaClient(): PrismaClient {
+  const pool = globalForPrisma.pgPool ?? createPgPool()
+  if (env.NODE_ENV !== 'production') {
+    globalForPrisma.pgPool = pool
+  }
+  const adapter = new PrismaPg(pool)
+  return new PrismaClient({
+    adapter,
     log: logLevels,
   })
+}
+
+export const prisma = globalForPrisma.prisma ?? createPrismaClient()
 
 if (env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma
@@ -37,5 +57,9 @@ export async function connectDatabase(): Promise<void> {
 
 export async function disconnectDatabase(): Promise<void> {
   await prisma.$disconnect()
+  if (globalForPrisma.pgPool) {
+    await globalForPrisma.pgPool.end()
+    globalForPrisma.pgPool = undefined
+  }
   logger.info('Database disconnected')
 }

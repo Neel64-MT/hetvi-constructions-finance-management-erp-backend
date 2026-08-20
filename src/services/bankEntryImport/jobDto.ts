@@ -33,13 +33,22 @@ export function mapImportJobDto(job: JobWithRelations) {
       : { id: job.fileId, originalName: job.fileName },
     logFileId: job.logFileId ?? null,
     unresolvedBanks: (job as { unresolvedBanks?: unknown }).unresolvedBanks ?? [],
+    unresolvedVendors:
+      job.mapping && typeof job.mapping === 'object'
+        ? ((job.mapping as { unresolvedVendors?: unknown }).unresolvedVendors ?? [])
+        : [],
+    unresolvedSecondarySites:
+      job.mapping && typeof job.mapping === 'object'
+        ? ((job.mapping as { unresolvedSecondarySites?: unknown }).unresolvedSecondarySites ?? [])
+        : [],
     startedAt: job.startedAt?.toISOString() ?? null,
     completedAt: job.completedAt?.toISOString() ?? null,
     createdAt: job.createdAt.toISOString(),
-    canCancel: status === 'queued' || status === 'processing' || status === 'needs_bank_mapping',
+    canCancel: ['queued', 'processing', 'needs_bank_mapping', 'needs_master_mapping'].includes(status),
     canRetry: terminal && (job.failedCount > 0 || status === 'failed' || status === 'cancelled'),
-    canResume: status === 'needs_bank_mapping',
+    canResume: status === 'needs_bank_mapping' || status === 'needs_master_mapping',
     needsBankMapping: status === 'needs_bank_mapping',
-    errorReportAvailable: (terminal || status === 'needs_bank_mapping') && errorReportAvailable,
+    needsVendorMapping: status === 'needs_master_mapping',
+    errorReportAvailable: (terminal || status === 'needs_bank_mapping' || status === 'needs_master_mapping') && errorReportAvailable,
   }
 }
