@@ -9,8 +9,8 @@ import type { CreateAgencyBody, ListAgenciesQuery, UpdateAgencyBody } from '../v
 
 export interface AgencyDto {
   id: string
-  districtId: string
-  districtName: string
+  districtId: string | null
+  districtName: string | null
   name: string
   status: 'active' | 'inactive'
   createdAt: string
@@ -21,7 +21,7 @@ function mapAgency(row: AgencyWithDistrict): AgencyDto {
   return {
     id: row.id,
     districtId: row.districtId,
-    districtName: row.district.name,
+    districtName: row.district?.name ?? null,
     name: row.name,
     status: row.status,
     createdAt: row.createdAt.toISOString(),
@@ -61,14 +61,21 @@ export class AgencyService {
   }
 
   async create(body: CreateAgencyBody, req: Request): Promise<AgencyDto> {
-    await this.assertDistrict(body.districtId)
+    const districtId = body.districtId ?? null
+    if (districtId) await this.assertDistrict(districtId)
     const name = body.name.trim()
-    const dup = await agencyRepository.findByDistrictAndName(body.districtId, name)
-    if (dup) throw new ConflictError('An agency with this name already exists in the district')
+    const dup = await agencyRepository.findByDistrictAndName(districtId, name)
+    if (dup) {
+      throw new ConflictError(
+        districtId
+          ? 'An agency with this name already exists in the district'
+          : 'An agency with this name already exists without a district',
+      )
+    }
     const row = await agencyRepository.create({
       name,
       status: body.status ?? 'active',
-      district: { connect: { id: body.districtId } },
+      ...(districtId ? { district: { connect: { id: districtId } } } : {}),
     })
     await logMasterAudit(req, AuditAction.MASTERS_CREATE, 'agency', row.id)
     return mapAgency(row)
@@ -77,17 +84,27 @@ export class AgencyService {
   async update(id: string, body: UpdateAgencyBody, req: Request): Promise<AgencyDto> {
     const current = await agencyRepository.findById(id)
     if (!current) throw new NotFoundError('Agency not found')
-    const districtId = body.districtId ?? current.districtId
+    const districtId = body.districtId !== undefined ? (body.districtId ?? null) : current.districtId
     if (body.districtId) await this.assertDistrict(body.districtId)
     const name = body.name?.trim() ?? current.name
-    if (body.name || body.districtId) {
+    if (body.name !== undefined || body.districtId !== undefined) {
       const dup = await agencyRepository.findByDistrictAndName(districtId, name)
-      if (dup && dup.id !== id) throw new ConflictError('An agency with this name already exists in the district')
+      if (dup && dup.id !== id) {
+        throw new ConflictError(
+          districtId
+            ? 'An agency with this name already exists in the district'
+            : 'An agency with this name already exists without a district',
+        )
+      }
     }
     const row = await agencyRepository.update(id, {
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),
       ...(body.status !== undefined ? { status: body.status } : {}),
-      ...(body.districtId !== undefined ? { district: { connect: { id: body.districtId } } } : {}),
+      ...(body.districtId !== undefined
+        ? body.districtId
+          ? { district: { connect: { id: body.districtId } } }
+          : { district: { disconnect: true } }
+        : {}),
     })
     await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'agency', id)
     return mapAgency(row)

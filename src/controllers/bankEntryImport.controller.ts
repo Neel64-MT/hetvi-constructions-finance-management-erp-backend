@@ -7,6 +7,7 @@ import type {
   ListImportJobRowsQuery,
   ListImportJobsQuery,
   ResolveBanksBody,
+  ResolveVendorsBody,
   RetryImportJobBody,
 } from '../validators/bankEntryImport.validator.js'
 
@@ -59,6 +60,25 @@ export const resolveBanks = asyncHandler(async (req: Request, res: Response) => 
     req,
   )
   sendSuccess(res, data, 'Bank mappings saved', HTTP_STATUS.OK, String(getRequestId(req)))
+})
+
+export const getUnresolvedVendors = asyncHandler(async (req: Request, res: Response) => {
+  const data = await bankEntryImportService.getUnresolvedVendors(
+    String(req.params.jobId),
+    String(req.user!.id),
+  )
+  sendSuccess(res, data, 'OK', HTTP_STATUS.OK, String(getRequestId(req)))
+})
+
+export const resolveVendors = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as ResolveVendorsBody
+  const data = await bankEntryImportService.resolveVendors(
+    String(req.params.jobId),
+    String(req.user!.id),
+    body,
+    req,
+  )
+  sendSuccess(res, data, 'Vendor mappings saved', HTTP_STATUS.OK, String(getRequestId(req)))
 })
 
 export const resumeBankEntryImportJob = asyncHandler(async (req: Request, res: Response) => {

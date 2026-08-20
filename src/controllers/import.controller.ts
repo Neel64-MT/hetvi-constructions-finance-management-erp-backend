@@ -9,26 +9,39 @@ import {
   fileUploadService,
 } from '../services/common/fileUpload.service.js'
 import {
+  agencyImportDuplicateKey,
+  agencyImportSchema,
   districtImportSchema,
   getImportResource,
   listImportResources,
+  normalizeAgencyRawRow,
+  normalizeVendorRawRow,
   registerImportResource,
+  vendorImportDuplicateKey,
+  vendorImportSchema,
+  type AgencyImportRow,
   type DistrictImportRow,
+  type VendorImportRow,
 } from '../services/common/import/importRegistry.js'
 import {
   importService,
   parseSpreadsheetBuffer,
 } from '../services/common/import/import.service.js'
+import {
+  findExistingAgencyImportKeys,
+  findExistingVendorImportKeys,
+} from '../services/common/import/partyMasterImport.js'
 import { scanUploadedBuffer } from '../services/common/virusScan.js'
 import { logCommonAudit } from '../shared/audit/auditCommon.js'
 import { NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
 import { asyncHandler, getRequestId } from '../shared/utils/index.js'
 import { sendSuccess } from '../shared/responses/apiResponse.js'
+import { invalidateLookupsCache } from '../services/common/cache/index.js'
 
-let districtImporterRegistered = false
+let importersRegistered = false
 
-function ensureDistrictImporter(): void {
-  if (districtImporterRegistered) return
+function ensureImporters(): void {
+  if (importersRegistered) return
   registerImportResource({
     resource: 'districts',
     schema: districtImportSchema as z.ZodType<DistrictImportRow>,
@@ -55,16 +68,96 @@ function ensureDistrictImporter(): void {
       return created.map((c) => c.id)
     },
   })
-  districtImporterRegistered = true
+
+  registerImportResource({
+    resource: 'agencies',
+    schema: agencyImportSchema as z.ZodType<AgencyImportRow>,
+    normalizeRawRow: normalizeAgencyRawRow,
+    shouldSkipNormalized: (normalized) => !normalized.party?.trim(),
+    duplicateKey: agencyImportDuplicateKey,
+    existingPolicy: 'skip',
+    findExistingKeys: findExistingAgencyImportKeys,
+    prepareRows: async (rows, rowNumbers) => {
+      const districts = await prisma.district.findMany({
+        where: { deletedAt: null, status: 'active' },
+        select: { id: true, name: true },
+      })
+      const districtByName = new Map(
+        districts.map((d) => [d.name.trim().toLowerCase(), d.id]),
+      )
+      const prepared: AgencyImportRow[] = []
+      const errors: { row: number; field?: string; message: string }[] = []
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        const districtName = row.district.trim()
+        if (!districtName) {
+          prepared.push({ ...row, districtId: undefined })
+          continue
+        }
+        const districtId = districtByName.get(districtName.toLowerCase())
+        if (!districtId) {
+          errors.push({
+            row: rowNumbers[i],
+            field: 'district',
+            message: `Unknown or inactive district: ${row.district}`,
+          })
+          continue
+        }
+        prepared.push({ ...row, districtId })
+      }
+      return { rows: prepared, errors }
+    },
+    insertMany: async (rows: AgencyImportRow[], tx) => {
+      const created = await Promise.all(
+        rows.map((row) =>
+          tx.agency.create({
+            data: {
+              name: row.party.trim(),
+              status: row.status,
+              ...(row.districtId ? { district: { connect: { id: row.districtId } } } : {}),
+            },
+            select: { id: true },
+          }),
+        ),
+      )
+      return created.map((c) => c.id)
+    },
+  })
+
+  registerImportResource({
+    resource: 'vendors',
+    schema: vendorImportSchema as z.ZodType<VendorImportRow>,
+    normalizeRawRow: normalizeVendorRawRow,
+    shouldSkipNormalized: (normalized) => !normalized.party?.trim(),
+    duplicateKey: vendorImportDuplicateKey,
+    existingPolicy: 'skip',
+    findExistingKeys: findExistingVendorImportKeys,
+    insertMany: async (rows: VendorImportRow[], tx) => {
+      const created = await Promise.all(
+        rows.map((row) =>
+          tx.vendor.create({
+            data: {
+              name: row.party.trim(),
+              status: row.status,
+            },
+            select: { id: true },
+          }),
+        ),
+      )
+      return created.map((c) => c.id)
+    },
+  })
+
+  importersRegistered = true
 }
 
 export const listImportResourceKeys = asyncHandler(async (req: Request, res: Response) => {
-  ensureDistrictImporter()
+  ensureImporters()
   sendSuccess(res, { resources: listImportResources() }, 'OK', HTTP_STATUS.OK, String(getRequestId(req)))
 })
 
 export const runImport = asyncHandler(async (req: Request, res: Response) => {
-  ensureDistrictImporter()
+  ensureImporters()
   const resource = String(req.params.resource)
   const handler = getImportResource(resource)
   if (!handler) throw new NotFoundError(`Unknown import resource: ${resource}`)
@@ -99,6 +192,10 @@ export const runImport = asyncHandler(async (req: Request, res: Response) => {
   const rawRows = await parseSpreadsheetBuffer(req.file.buffer, req.file.mimetype, req.file.originalname)
   const result = await importService.run(handler, rawRows, { dryRun })
 
+  if (!dryRun && result.success > 0) {
+    await invalidateLookupsCache()
+  }
+
   await logCommonAudit(req, AuditAction.IMPORT_CREATE, 'Import', undefined, {
     resource,
     dryRun,
@@ -112,7 +209,7 @@ export const runImport = asyncHandler(async (req: Request, res: Response) => {
     action: 'import.create',
     module: 'import',
     message: `Imported ${resource}: ${result.success}/${result.total} (dryRun=${dryRun})`,
-    metadata: { failed: result.failed },
+    metadata: { failed: result.failed, skipped: result.skipped ?? 0 },
   })
 
   sendSuccess(res, result, dryRun ? 'Import dry-run completed' : 'Import completed', HTTP_STATUS.OK, String(getRequestId(req)))

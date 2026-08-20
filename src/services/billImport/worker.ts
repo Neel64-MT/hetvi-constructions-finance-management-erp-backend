@@ -11,9 +11,9 @@ import { notificationService } from '../common/notification/notification.service
 import { type QueueJob } from '../common/queue/jobQueue.js'
 import { localStorageProvider } from '../common/storage/localStorageProvider.js'
 import {
-  ensureAgencyForVendor,
   loadVendorLookupMaps,
   parseVendorAliasMap,
+  resolveImportPartyLinks,
 } from './agencyResolve.js'
 import { loadSiteLookupMaps, parseSiteAliasMap } from './siteResolve.js'
 import { mapBillImportJobDto } from './jobDto.js'
@@ -389,9 +389,9 @@ export async function processBillImport(job: QueueJob): Promise<void> {
         return
       }
       try {
-        const party = await ensureAgencyForVendor(row.vendorId)
+        const party = await resolveImportPartyLinks(row)
         const billId = await prisma.$transaction(async (tx) =>
-          createBillFromImport({ ...row, agencyId: party.agencyId, districtId: party.districtId }, createdById, tx),
+          createBillFromImport({ ...row, agencyId: party.agencyId, districtId: party.districtId ?? null }, createdById, tx),
         )
         successCount += 1
         logSuccess.push({

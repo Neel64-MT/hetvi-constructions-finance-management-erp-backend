@@ -86,6 +86,9 @@ export type ImportBankEntryInput = {
   title: string
   amount: number
   bankId: string
+  vendorId?: string
+  agencyId?: string
+  districtId?: string
   categoryId?: string
   subCategoryId?: string
   reference?: string
@@ -117,6 +120,9 @@ export class BankEntryService {
         entryClass: mapped.entryClass,
         flowType: mapped.flowType,
         bank: { connect: { id: body.bankId } },
+        vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
+        agency: body.agencyId ? { connect: { id: body.agencyId } } : undefined,
+        district: body.districtId ? { connect: { id: body.districtId } } : undefined,
         category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
         subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
         reference: body.reference?.trim() || null,

@@ -5,26 +5,65 @@ import {
   parseSheet1Date,
 } from './sheet1Helpers.js'
 import { mapRawToSheet1 } from './mapping.js'
-import { DEFAULT_CASH_SKIP_KEYWORDS } from './types.js'
-import type { ImportRawRow, Sheet1MappedRow, ValidatedImportRow } from './types.js'
+import {
+  BANK_IMPORT_TYPE_LOAN,
+  BANK_IMPORT_TYPE_SECONDARY,
+  BANK_IMPORT_TYPE_TRF,
+  DEFAULT_CASH_SKIP_KEYWORDS,
+} from './types.js'
+import type {
+  ImportRawRow,
+  Sheet1MappedRow,
+  UnresolvedBankAlias,
+  UnresolvedVendorAlias,
+  UnresolvedSecondarySiteAlias,
+  ValidatedBankRow,
+  ValidatedLoanRow,
+  ValidatedSecondaryRow,
+  ValidatedTrfRow,
+  ValidatedImportRow,
+} from './types.js'
+import type { VendorLookupMaps } from '../billImport/agencyResolve.js'
+import { isPartyMasterResolved, resolvePartyResolution } from '../billImport/agencyResolve.js'
 
 export type RowOutcome =
   | { kind: 'skip'; excelRow: number; reason: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
   | { kind: 'fail'; excelRow: number; reason: string; field?: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
-  | { kind: 'ok'; value: Omit<ValidatedImportRow, 'bankId'> & { bankId?: string }; mapped: Sheet1MappedRow }
+  | { kind: 'ok'; value: ValidatedImportRow; mapped: Sheet1MappedRow }
 
 export type MasterLookupMaps = {
   categoriesByName: Map<string, { id: string; name: string }>
   subCategoriesByKey: Map<string, { id: string; categoryId: string; name: string }>
   banksByName: Map<string, { id: string; name: string; status: string }>
   aliasesByName: Map<string, string> // alias lower -> bankId
+  vendorMaps: VendorLookupMaps
+  /** Unique secondary-site name → parent main site */
+  secondarySitesByName: Map<string, { id: string; siteId: string; mainSiteName: string }>
+  secondarySitesById: Map<string, { id: string; siteId: string; mainSiteName: string }>
 }
 
 function norm(s: string): string {
   return s.trim().toLowerCase()
 }
 
-export function checkSrNoDuplicates(mappedRows: Sheet1MappedRow[]): string | null {
+/** Treat a cell value as non-empty only if it's non-blank and non-zero. */
+function hasAmount(raw: string): boolean {
+  const v = raw.trim()
+  if (!v || v === '0' || v === '0.0' || v === '0.00') return false
+  return true
+}
+
+/** Opening balance or summary rows have no date and a special party like "Opening". */
+function isOpeningRow(mapped: Sheet1MappedRow): boolean {
+  const p = norm(mapped.partyName)
+  const d = mapped.dateRaw.trim()
+  if (!d && (p === 'opening' || p === 'balance' || p === 'ob')) return true
+  // Row 4 in real file: party="Opening", no date, no type
+  if (p === 'opening') return true
+  return false
+}
+
+export function checkSrNoDuplicates(mappedRows: Array<{ srNo: string; excelRow: number }>): string | null {
   const seen = new Map<string, number>()
   for (const row of mappedRows) {
     const key = norm(row.srNo)
@@ -48,16 +87,86 @@ export function shouldSkipCashSheet1(mapped: Sheet1MappedRow): string | null {
   return null
 }
 
+function resolveBank(
+  bankType: string,
+  masters: MasterLookupMaps,
+): string | undefined {
+  const key = norm(bankType)
+  let bankId = masters.aliasesByName.get(key)
+  if (!bankId) {
+    const bank = masters.banksByName.get(key)
+    if (bank && bank.status === 'active') bankId = bank.id
+  }
+  return bankId
+}
+
+function bumpBankUnresolved(
+  map: Map<string, UnresolvedBankAlias>,
+  alias: string,
+  excelRow: number,
+): void {
+  const key = norm(alias)
+  const cur = map.get(key) ?? { alias: alias.trim(), rowCount: 0, sampleRows: [] }
+  cur.rowCount += 1
+  if (cur.sampleRows.length < 5) cur.sampleRows.push(excelRow)
+  map.set(key, cur)
+}
+
+function bumpVendorUnresolved(
+  map: Map<string, UnresolvedVendorAlias>,
+  alias: string,
+  excelRow: number,
+): void {
+  const key = norm(alias)
+  if (!key) return
+  const cur = map.get(key) ?? { alias: alias.trim(), rowCount: 0, sampleRows: [] }
+  cur.rowCount += 1
+  if (cur.sampleRows.length < 5) cur.sampleRows.push(excelRow)
+  map.set(key, cur)
+}
+
+function bumpSecondaryUnresolved(
+  map: Map<string, UnresolvedSecondarySiteAlias>,
+  alias: string,
+  excelRow: number,
+): void {
+  const key = norm(alias)
+  if (!key) return
+  const cur = map.get(key) ?? { alias: alias.trim(), rowCount: 0, sampleRows: [] }
+  cur.rowCount += 1
+  if (cur.sampleRows.length < 5) cur.sampleRows.push(excelRow)
+  map.set(key, cur)
+}
+
+/**
+ * Classify one raw row from the Bank Payment Register.
+ * Returns skip / fail / ok where ok carries a typed ValidatedImportRow.
+ *
+ * The caller collects unresolved bank / vendor aliases into the provided Maps
+ * and later decides whether to pause the job for mapping.
+ */
 export function classifySheet1Row(
   raw: ImportRawRow,
   masters: MasterLookupMaps,
   fileDupKeys: Set<string>,
+  unresolvedBankMap: Map<string, UnresolvedBankAlias> = new Map(),
+  unresolvedVendorMap: Map<string, UnresolvedVendorAlias> = new Map(),
+  unresolvedSecondaryMap: Map<string, UnresolvedSecondarySiteAlias> = new Map(),
 ): RowOutcome {
   const mapped = mapRawToSheet1(raw)
 
-  const cash = shouldSkipCashSheet1(mapped)
-  if (cash) {
-    return { kind: 'skip', excelRow: raw.excelRow, reason: cash, raw: raw.cells, mapped }
+  // Skip Opening / summary rows
+  if (isOpeningRow(mapped)) {
+    return { kind: 'skip', excelRow: raw.excelRow, reason: 'OPENING: balance row skipped', raw: raw.cells, mapped }
+  }
+
+  // Skip cash-withdrawal-like rows (except TRF which has a real party)
+  const rowTypeLower = norm(mapped.rowType)
+  if (rowTypeLower !== BANK_IMPORT_TYPE_TRF) {
+    const cash = shouldSkipCashSheet1(mapped)
+    if (cash) {
+      return { kind: 'skip', excelRow: raw.excelRow, reason: cash, raw: raw.cells, mapped }
+    }
   }
 
   const date = parseSheet1Date(mapped.dateRaw)
@@ -84,6 +193,7 @@ export function classifySheet1Row(
     }
   }
 
+  // --- Bank Type required (all rows including TRF and Secondary) ---
   if (!mapped.bankType) {
     return {
       kind: 'fail',
@@ -95,8 +205,10 @@ export function classifySheet1Row(
     }
   }
 
-  const hasIncome = mapped.incomeRaw.trim().length > 0
-  const hasExpense = mapped.expenseRaw.trim().length > 0
+  // Treat 0 as empty (real file fills 0 on the unused side)
+  const hasIncome = hasAmount(mapped.incomeRaw)
+  const hasExpense = hasAmount(mapped.expenseRaw)
+
   if (hasIncome && hasExpense) {
     return {
       kind: 'fail',
@@ -138,13 +250,129 @@ export function classifySheet1Row(
     }
   }
 
-  const bankKey = norm(mapped.bankType)
-  let bankId = masters.aliasesByName.get(bankKey)
+  const bankId = resolveBank(mapped.bankType, masters)
   if (!bankId) {
-    const bank = masters.banksByName.get(bankKey)
-    if (bank && bank.status === 'active') bankId = bank.id
+    bumpBankUnresolved(unresolvedBankMap, mapped.bankType, raw.excelRow)
   }
 
+  // ---- TRF rows ----
+  if (rowTypeLower === BANK_IMPORT_TYPE_TRF) {
+    const dupKey = `trf|${date}|${norm(mapped.partyName)}|${amount}|${norm(mapped.bankType)}`
+    if (fileDupKeys.has(dupKey)) {
+      return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate TRF in file', raw: raw.cells, mapped }
+    }
+    fileDupKeys.add(dupKey)
+
+    const value: ValidatedTrfRow = {
+      kind: 'trf',
+      excelRow: raw.excelRow,
+      srNo: mapped.srNo,
+      date,
+      title: mapped.partyName.slice(0, 512),
+      operation,
+      amount,
+      bankType: mapped.bankType,
+      bankId,
+      reference: mapped.ref || undefined,
+      raw: raw.cells,
+    }
+    return { kind: 'ok', value, mapped }
+  }
+
+  // ---- Secondary rows ----
+  if (rowTypeLower === BANK_IMPORT_TYPE_SECONDARY) {
+    // Secondary must be an expense
+    if (operation !== 'expense') {
+      return {
+        kind: 'fail',
+        excelRow: raw.excelRow,
+        reason: 'Secondary row must have an Expense amount',
+        field: 'amount',
+        raw: raw.cells,
+        mapped,
+      }
+    }
+
+    const dupKey = `sec|${date}|${norm(mapped.partyName)}|${amount}|${norm(mapped.bankType)}`
+    if (fileDupKeys.has(dupKey)) {
+      return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate Secondary in file', raw: raw.cells, mapped }
+    }
+    fileDupKeys.add(dupKey)
+
+    // Party resolve (Secondary rows need vendor/agency for the Bill)
+    const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
+    if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
+      bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
+    }
+
+    let secondarySiteId: string | undefined
+    let mainSiteName: string | undefined
+    if (mapped.siteName.trim()) {
+      const ss = masters.secondarySitesByName.get(norm(mapped.siteName))
+      if (ss) {
+        secondarySiteId = ss.id
+        mainSiteName = ss.mainSiteName
+      } else {
+        bumpSecondaryUnresolved(unresolvedSecondaryMap, mapped.siteName, raw.excelRow)
+      }
+    }
+
+    const value: ValidatedSecondaryRow = {
+      kind: 'secondary',
+      excelRow: raw.excelRow,
+      srNo: mapped.srNo,
+      date,
+      title: mapped.partyName.slice(0, 512),
+      amount,
+      bankType: mapped.bankType,
+      bankId,
+      vendorId: party.vendorId,
+      agencyId: party.agencyId,
+      siteName: mapped.siteName,
+      secondarySiteId,
+      mainSiteName,
+      particular: mapped.particular,
+      detailsT: mapped.detailsT,
+      raw: raw.cells,
+    }
+    return { kind: 'ok', value, mapped }
+  }
+
+  // ---- Loan rows ----
+  if (rowTypeLower === BANK_IMPORT_TYPE_LOAN) {
+    const dupKey = `loan|${date}|${norm(mapped.partyName)}|${amount}|${norm(mapped.bankType)}|${operation}`
+    if (fileDupKeys.has(dupKey)) {
+      return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate Loan in file', raw: raw.cells, mapped }
+    }
+    fileDupKeys.add(dupKey)
+
+    const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
+    if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
+      bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
+    }
+
+    const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
+    const value: ValidatedLoanRow = {
+      kind: 'loan',
+      excelRow: raw.excelRow,
+      srNo: mapped.srNo,
+      date,
+      title: mapped.partyName.slice(0, 512),
+      operation,
+      amount,
+      bankType: mapped.bankType,
+      bankId,
+      vendorId: party.vendorId,
+      agencyId: party.agencyId,
+      reference: mapped.ref || undefined,
+      notes: notes?.slice(0, 4000),
+      raw: raw.cells,
+    }
+    return { kind: 'ok', value, mapped }
+  }
+
+  // ---- Normal bank rows (Site, Investor, Entry, blank, ...) ----
+  const bankKey = norm(mapped.bankType)
   const dupKey = `${date}|${norm(mapped.partyName)}|${amount}|${bankKey}`
   if (fileDupKeys.has(dupKey)) {
     return {
@@ -156,6 +384,12 @@ export function classifySheet1Row(
     }
   }
   fileDupKeys.add(dupKey)
+
+  // Party resolve for bank rows (optional — if unmatched, pause)
+  const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
+  if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
+    bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
+  }
 
   let categoryId: string | undefined
   let subCategoryId: string | undefined
@@ -174,26 +408,26 @@ export function classifySheet1Row(
   const reference = mapped.ref || undefined
   const capexOpex = normalizeCapexOpex(mapped.capOp)
 
-  return {
-    kind: 'ok',
-    mapped,
-    value: {
-      excelRow: raw.excelRow,
-      srNo: mapped.srNo,
-      date,
-      title: mapped.partyName.slice(0, 512),
-      operation,
-      amount,
-      bankType: mapped.bankType,
-      bankId,
-      categoryId,
-      subCategoryId,
-      reference: reference?.slice(0, 128),
-      notes: notes?.slice(0, 4000),
-      capexOpex,
-      raw: raw.cells,
-    },
+  const value: ValidatedBankRow = {
+    kind: 'bank',
+    excelRow: raw.excelRow,
+    srNo: mapped.srNo,
+    date,
+    title: mapped.partyName.slice(0, 512),
+    operation,
+    amount,
+    bankType: mapped.bankType,
+    bankId,
+    vendorId: party.vendorId,
+    agencyId: party.agencyId,
+    categoryId,
+    subCategoryId,
+    reference: reference?.slice(0, 128),
+    notes: notes?.slice(0, 4000),
+    capexOpex,
+    raw: raw.cells,
   }
+  return { kind: 'ok', value, mapped }
 }
 
 export async function findDbDuplicate(

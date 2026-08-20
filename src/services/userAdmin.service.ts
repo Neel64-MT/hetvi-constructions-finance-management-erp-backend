@@ -67,7 +67,7 @@ export class UserAdminService {
   private async validateLocation(
     districtId?: string | null,
     agencyId?: string | null,
-  ): Promise<{ agencyDistrictId?: string }> {
+  ): Promise<{ agencyDistrictId?: string | null }> {
     if (districtId) {
       const district = await districtRepository.findById(districtId)
       if (!district) throw new ValidationAppError('Invalid district', { field: 'districtId' })

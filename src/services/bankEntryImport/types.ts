@@ -15,27 +15,41 @@ export const SHEET1_HEADERS = [
   'Details-T',
   'Contractor',
   'Site Name',
+  'Type',
   'Ref',
   'Paymentor',
   'CAP/OP',
   'Bank Type',
 ] as const
 
+/**
+ * Type column values and their routing:
+ *  Secondary → Bill Register (commission left at 0 for the user to enter; not a BankEntry)
+ *  TRF       → bank↔cash transfer (not a BankEntry, excluded from P&L)
+ *  Loan      → Loan register (create loan or add repayment; linked bank entry)
+ *  anything else (Site, Investor, Entry, blank) → normal BankEntry
+ */
+export const BANK_IMPORT_TYPE_SECONDARY = 'secondary'
+export const BANK_IMPORT_TYPE_TRF = 'trf'
+export const BANK_IMPORT_TYPE_LOAN = 'loan'
+
 export type Sheet1Header = (typeof SHEET1_HEADERS)[number]
 
 /** Stored on job.mapping.warnings — not persisted onto BankEntry */
 export const SHEET1_IGNORED_STORAGE_COLUMNS = [
   'Contractor',
-  'Site Name',
   'Paymentor',
   'Ch No.',
   'Sr.No (uniqueness only)',
 ] as const
 
 export const SHEET1_MAPPING_WARNINGS = [
-  'Contractor is ignored for v1 (no Vendor on BankEntry)',
-  'Site Name, Paymentor, and Ch No. are not stored on BankEntry',
+  'Contractor and Paymentor are not stored on BankEntry',
+  'Ch No. is not stored on BankEntry',
   'Sr.No is used only for in-file uniqueness; duplicate Sr.No aborts the job',
+  'Type=Secondary rows are routed to Bill Register with commission left blank for the user to enter',
+  'Type=TRF rows are created as bank↔cash transfers (excluded from P&L)',
+  'Type=Loan rows create or update loans in Loan register with a linked bank entry',
 ] as const
 
 export const DEFAULT_CASH_SKIP_KEYWORDS = [
@@ -67,6 +81,8 @@ export type Sheet1MappedRow = {
   detailsT: string
   contractor: string
   siteName: string
+  /** Raw value from the Type column — e.g. "Site", "Secondary", "TRF", "Investor", etc. */
+  rowType: string
   ref: string
   paymentor: string
   capOp: string
@@ -74,7 +90,9 @@ export type Sheet1MappedRow = {
   cells: Record<string, string>
 }
 
-export type ValidatedImportRow = {
+/** A normal bank-register row (not Secondary, not TRF). */
+export type ValidatedBankRow = {
+  kind: 'bank'
   excelRow: number
   srNo: string
   date: string
@@ -82,7 +100,9 @@ export type ValidatedImportRow = {
   operation: 'income' | 'expense'
   amount: number
   bankType: string
-  bankId: string
+  bankId?: string
+  vendorId?: string
+  agencyId?: string
   categoryId?: string
   subCategoryId?: string
   reference?: string
@@ -91,7 +111,81 @@ export type ValidatedImportRow = {
   raw: Record<string, string>
 }
 
+/** A Secondary row that should be routed to Bill Register. */
+export type ValidatedSecondaryRow = {
+  kind: 'secondary'
+  excelRow: number
+  srNo: string
+  date: string
+  /** Party Name → vendor title */
+  title: string
+  /** Expense amount */
+  amount: number
+  bankType: string
+  bankId?: string
+  /** Resolved vendor id (for bill agencyId when matched via vendor). */
+  vendorId?: string
+  /** Resolved agency id when Party matched Agency master only. */
+  agencyId?: string
+  /** Site Name column value — typically a secondary site name */
+  siteName: string
+  secondarySiteId?: string
+  /** Parent main site name stored on Bill.siteName for P&L rollup */
+  mainSiteName?: string
+  particular: string
+  detailsT: string
+  raw: Record<string, string>
+}
+
+/** A TRF row that should become a bank↔cash transfer. */
+export type ValidatedTrfRow = {
+  kind: 'trf'
+  excelRow: number
+  srNo: string
+  date: string
+  title: string
+  /** income → cashToBank, expense → bankToCash */
+  operation: 'income' | 'expense'
+  amount: number
+  bankType: string
+  bankId?: string
+  reference?: string
+  raw: Record<string, string>
+}
+
+/** A Loan row routed to Loan Register (disbursement or repayment). */
+export type ValidatedLoanRow = {
+  kind: 'loan'
+  excelRow: number
+  srNo: string
+  date: string
+  title: string
+  operation: 'income' | 'expense'
+  amount: number
+  bankType: string
+  bankId?: string
+  vendorId?: string
+  agencyId?: string
+  reference?: string
+  notes?: string
+  raw: Record<string, string>
+}
+
+export type ValidatedImportRow = ValidatedBankRow | ValidatedSecondaryRow | ValidatedTrfRow | ValidatedLoanRow
+
 export type UnresolvedBankAlias = {
+  alias: string
+  rowCount: number
+  sampleRows: number[]
+}
+
+export type UnresolvedVendorAlias = {
+  alias: string
+  rowCount: number
+  sampleRows: number[]
+}
+
+export type UnresolvedSecondarySiteAlias = {
   alias: string
   rowCount: number
   sampleRows: number[]

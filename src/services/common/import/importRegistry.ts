@@ -22,3 +22,73 @@ export const districtImportSchema = z.object({
 })
 
 export type DistrictImportRow = z.infer<typeof districtImportSchema>
+
+/** Agency import: Party + optional District (+ optional status). */
+export const agencyImportSchema = z.object({
+  party: z.string().trim().min(1).max(255),
+  district: z.string().trim().max(255).optional().default(''),
+  status: z.enum(['active', 'inactive']).default('active'),
+})
+
+export type AgencyImportRow = z.infer<typeof agencyImportSchema> & { districtId?: string }
+
+export function normalizeAgencyRawRow(raw: Record<string, string>): Record<string, string> {
+  // Excel headers are free-form; normalize by matching lowercase header keys.
+  const lowerByHeader: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue
+    lowerByHeader[k.trim().toLowerCase()] = v
+  }
+
+  const party =
+    lowerByHeader['party'] ??
+    lowerByHeader['party name'] ??
+    lowerByHeader['agency'] ??
+    lowerByHeader['agency name'] ??
+    lowerByHeader['name'] ??
+    ''
+  const district = lowerByHeader['district'] ?? ''
+  const status = lowerByHeader['status'] ?? 'active'
+
+  return { party: String(party).trim(), district: String(district).trim(), status: String(status).trim() || 'active' }
+}
+
+export function agencyImportDuplicateKey(row: AgencyImportRow): string {
+  return `${row.district.trim().toLowerCase()}::${row.party.trim().toLowerCase()}`
+}
+
+/** Vendor import: Party / Vendor name (+ optional status). */
+export const vendorImportSchema = z.object({
+  party: z.string().trim().min(1).max(255),
+  status: z.enum(['active', 'inactive']).default('active'),
+})
+
+export type VendorImportRow = z.infer<typeof vendorImportSchema>
+
+export function normalizeVendorRawRow(raw: Record<string, string>): Record<string, string> {
+  const lowerByHeader: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue
+    lowerByHeader[k.trim().toLowerCase()] = v
+  }
+
+  const party =
+    lowerByHeader['party'] ??
+    lowerByHeader['party name'] ??
+    lowerByHeader['vendor'] ??
+    lowerByHeader['vendor name'] ??
+    lowerByHeader['vendor / contractor name'] ??
+    lowerByHeader['contractor'] ??
+    lowerByHeader['contractor name'] ??
+    lowerByHeader['agency'] ??
+    lowerByHeader['agency name'] ??
+    lowerByHeader['name'] ??
+    ''
+  const status = lowerByHeader['status'] ?? 'active'
+
+  return { party: String(party).trim(), status: String(status).trim() || 'active' }
+}
+
+export function vendorImportDuplicateKey(row: VendorImportRow): string {
+  return row.party.trim().toLowerCase()
+}
