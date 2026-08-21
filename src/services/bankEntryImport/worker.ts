@@ -67,7 +67,7 @@ function buildJobMapping(headers: string[]) {
 let workerRegistered = false
 
 async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise<MasterLookupMaps> {
-  const [categories, subCategories, bankMaps, vendorMaps, secondarySites] = await Promise.all([
+  const [categories, subCategories, bankMaps, vendorMaps, secondarySites, activeLoans] = await Promise.all([
     prisma.category.findMany({
       where: { deletedAt: null },
       select: { id: true, name: true },
@@ -81,6 +81,17 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
     prisma.secondarySite.findMany({
       where: { deletedAt: null, status: 'active' },
       select: { id: true, name: true, siteId: true, site: { select: { name: true } } },
+    }),
+    prisma.loan.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: {
+        id: true,
+        title: true,
+        loanType: true,
+        vendorId: true,
+        agencyId: true,
+      },
+      orderBy: [{ loanDate: 'desc' }, { createdAt: 'desc' }],
     }),
   ])
 
@@ -113,6 +124,13 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
     vendorMaps,
     secondarySitesByName,
     secondarySitesById,
+    activeLoans: activeLoans.map((l) => ({
+      id: l.id,
+      title: l.title,
+      loanType: l.loanType,
+      vendorId: l.vendorId,
+      agencyId: l.agencyId,
+    })),
   }
 }
 

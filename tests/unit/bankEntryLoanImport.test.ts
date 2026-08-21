@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   inferLoanType,
   isLoanRepaymentRow,
+  matchActiveLoanForRepayment,
 } from '../../src/services/bankEntryImport/loanImport.js'
 import {
   BANK_IMPORT_TYPE_LOAN,
@@ -31,6 +32,7 @@ function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
     vendorMaps: emptyVendorMaps(),
     secondarySitesByName: new Map(),
     secondarySitesById: new Map(),
+    activeLoans: [],
     ...partial,
   }
 }
@@ -57,6 +59,38 @@ describe('loan import helpers', () => {
     expect(isLoanRepaymentRow('given', 'income')).toBe(true)
     expect(isLoanRepaymentRow('given', 'expense')).toBe(false)
   })
+
+  it('matches active loan by party title for repayment direction', () => {
+    const hit = matchActiveLoanForRepayment(
+      [
+        {
+          id: 'loan-1',
+          title: 'Acme Finance',
+          loanType: 'taken',
+          vendorId: null,
+          agencyId: 'agy-1',
+        },
+      ],
+      { partyName: 'Acme Finance', operation: 'expense', agencyId: 'agy-1' },
+    )
+    expect(hit?.id).toBe('loan-1')
+  })
+
+  it('does not match when direction is disbursement for that loan type', () => {
+    const hit = matchActiveLoanForRepayment(
+      [
+        {
+          id: 'loan-1',
+          title: 'Acme Finance',
+          loanType: 'taken',
+          vendorId: null,
+          agencyId: 'agy-1',
+        },
+      ],
+      { partyName: 'Acme Finance', operation: 'income', agencyId: 'agy-1' },
+    )
+    expect(hit).toBeUndefined()
+  })
 })
 
 describe('classifySheet1Row loan routing', () => {
@@ -82,5 +116,51 @@ describe('classifySheet1Row loan routing', () => {
     )
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('secondary')
+  })
+
+  it('auto-links Type=Site expense to loan when party matches active taken loan', () => {
+    const outcome = classifySheet1Row(
+      raw(10, {
+        ...baseCells,
+        Type: 'Site',
+        Income: '',
+        Expense: '25000',
+      }),
+      masters({
+        activeLoans: [
+          {
+            id: 'loan-taken-1',
+            title: 'Acme Finance',
+            loanType: 'taken',
+            vendorId: null,
+            agencyId: 'agy-1',
+          },
+        ],
+      }),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') {
+      expect(outcome.value.kind).toBe('loan')
+      if (outcome.value.kind === 'loan') {
+        expect(outcome.value.operation).toBe('expense')
+        expect(outcome.value.amount).toBe(25000)
+      }
+    }
+  })
+
+  it('keeps Type=Site as bank when no matching active loan', () => {
+    const outcome = classifySheet1Row(
+      raw(10, {
+        ...baseCells,
+        Type: 'Site',
+        Income: '',
+        Expense: '25000',
+      }),
+      masters({ activeLoans: [] }),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('bank')
   })
 })

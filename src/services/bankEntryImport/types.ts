@@ -50,6 +50,7 @@ export const SHEET1_MAPPING_WARNINGS = [
   'Type=Secondary rows are routed to Bill Register with commission left blank for the user to enter',
   'Type=TRF rows are created as bank↔cash transfers (excluded from P&L)',
   'Type=Loan rows create or update loans in Loan register with a linked bank entry',
+  'Rows whose Party Name matches an active loan may be posted as loan repayments (any Type)',
 ] as const
 
 export const DEFAULT_CASH_SKIP_KEYWORDS = [

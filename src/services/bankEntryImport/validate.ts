@@ -25,6 +25,10 @@ import type {
 } from './types.js'
 import type { VendorLookupMaps } from '../billImport/agencyResolve.js'
 import { isPartyMasterResolved, resolvePartyResolution } from '../billImport/agencyResolve.js'
+import {
+  matchActiveLoanForRepayment,
+  type ActiveLoanLookup,
+} from './loanImport.js'
 
 export type RowOutcome =
   | { kind: 'skip'; excelRow: number; reason: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
@@ -40,6 +44,8 @@ export type MasterLookupMaps = {
   /** Unique secondary-site name → parent main site */
   secondarySitesByName: Map<string, { id: string; siteId: string; mainSiteName: string }>
   secondarySitesById: Map<string, { id: string; siteId: string; mainSiteName: string }>
+  /** Active loans for Party Name auto-link to repayments */
+  activeLoans: ActiveLoanLookup[]
 }
 
 function norm(s: string): string {
@@ -389,6 +395,34 @@ export function classifySheet1Row(
   const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
   if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
     bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
+  }
+
+  // Auto-link: Party matches an active loan and direction is a repayment → Loan register
+  const loanMatch = matchActiveLoanForRepayment(masters.activeLoans ?? [], {
+    partyName: mapped.partyName,
+    operation,
+    vendorId: party.vendorId,
+    agencyId: party.agencyId,
+  })
+  if (loanMatch) {
+    const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
+    const loanValue: ValidatedLoanRow = {
+      kind: 'loan',
+      excelRow: raw.excelRow,
+      srNo: mapped.srNo,
+      date,
+      title: mapped.partyName.slice(0, 512),
+      operation,
+      amount,
+      bankType: mapped.bankType,
+      bankId,
+      vendorId: party.vendorId,
+      agencyId: party.agencyId,
+      reference: mapped.ref || undefined,
+      notes: notes?.slice(0, 4000),
+      raw: raw.cells,
+    }
+    return { kind: 'ok', value: loanValue, mapped }
   }
 
   let categoryId: string | undefined

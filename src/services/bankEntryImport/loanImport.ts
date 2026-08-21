@@ -10,6 +10,7 @@ import {
   lockBankRow,
   recalculateBankSnapshots,
 } from '../finance/balance.service.js'
+import { allocateRepaymentInterestFirst, summarizeOutstanding } from '../loan/computeLoan.js'
 import { loanService } from '../loan.service.js'
 import type { ValidatedLoanRow } from './types.js'
 
@@ -25,6 +26,41 @@ export function isLoanRepaymentRow(
   operation: 'income' | 'expense',
 ): boolean {
   return loanType === 'taken' ? operation === 'expense' : operation === 'income'
+}
+
+/** Lightweight loan snapshot for sync classify-time matching. */
+export type ActiveLoanLookup = {
+  id: string
+  title: string
+  loanType: 'taken' | 'given'
+  vendorId: string | null
+  agencyId: string | null
+}
+
+/**
+ * Find an active loan that matches party and whose loan type treats this
+ * operation as a repayment (used for non-Loan Type auto-link).
+ */
+export function matchActiveLoanForRepayment(
+  loans: ActiveLoanLookup[],
+  opts: {
+    partyName: string
+    operation: 'income' | 'expense'
+    vendorId?: string
+    agencyId?: string
+  },
+): ActiveLoanLookup | undefined {
+  const title = opts.partyName.trim().toLowerCase()
+  if (!title && !opts.vendorId && !opts.agencyId) return undefined
+
+  const matches = loans.filter((loan) => {
+    if (!isLoanRepaymentRow(loan.loanType, opts.operation)) return false
+    if (title && loan.title.trim().toLowerCase() === title) return true
+    if (opts.vendorId && loan.vendorId === opts.vendorId) return true
+    if (opts.agencyId && loan.agencyId === opts.agencyId) return true
+    return false
+  })
+  return matches[0]
 }
 
 function disbursementDirection(loanType: 'taken' | 'given'): {
@@ -171,10 +207,33 @@ async function createLoanRepaymentFromImport(
   }
 
   const bankId = row.bankId!
-  const paidAmount = round2(row.amount)
   const outstandingPrincipal = decimalToNumber(loan.outstandingPrincipal)
-  const principalPaid = round2(Math.min(paidAmount, outstandingPrincipal))
-  const interestPaid = round2(paidAmount - principalPaid)
+  const existingRepayments = await loanRepaymentRepository.listByLoanId(loan.id, tx)
+  const summary = summarizeOutstanding({
+    principalAmount: decimalToNumber(loan.principalAmount),
+    interestType: loan.interestType,
+    interestRate: decimalToNumber(loan.interestRate),
+    loanDate: loan.loanDate,
+    totalPrincipalPaid: decimalToNumber(loan.totalPrincipalPaid),
+    totalInterestPaid: decimalToNumber(loan.totalInterestPaid),
+    repayments: existingRepayments.map((r) => ({
+      id: r.id,
+      date: r.repaymentDate,
+      createdAt: r.createdAt,
+      principalPaid: decimalToNumber(r.principalPaid),
+      interestPaid: decimalToNumber(r.interestPaid),
+    })),
+    asOfDate: parseDateOnly(row.date),
+  })
+  const split = allocateRepaymentInterestFirst({
+    paidAmount: round2(row.amount),
+    outstandingPrincipal: summary.outstandingPrincipal,
+    outstandingInterest: summary.outstandingInterest,
+  })
+  const { paidAmount, principalPaid, interestPaid } = split
+  if (paidAmount <= 0) {
+    throw new Error(`Repayment amount for loan "${loan.title}" must be greater than 0`)
+  }
   const { entryType, flowType } = repaymentDirection(loan.loanType)
 
   await lockBankRow(tx, bankId)

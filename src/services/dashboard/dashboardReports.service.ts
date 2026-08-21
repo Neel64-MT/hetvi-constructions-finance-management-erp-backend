@@ -48,6 +48,8 @@ export const PNL_MISCELLANEOUS_NAME = 'Miscellaneous'
 /** Synthetic expense line for bill commission (Secondary site costs). */
 export const PNL_COMMISSION_ID = '__pnl_commission__'
 export const PNL_COMMISSION_NAME = 'Commission'
+/** Balance Sheet section: investment payouts in the selected date range (not a FA register). */
+export const BS_INVESTMENT_PAYOUTS_TITLE = 'Investment Payouts'
 
 type DateRange = { fromDate: string; toDate: string }
 type SiteRef = { id: string; name: string }
@@ -444,7 +446,7 @@ export class DashboardReportsService {
 
     const [balances, pnl, investors, investments, invTxs, loans, banks, agencies, vendors] =
       await Promise.all([
-        openingBalanceService.getSummary(),
+        openingBalanceService.getSummaryAsOf(range.toDate),
         this.getPnlBySite(range),
         prisma.investor.findMany({
           where: { deletedAt: null, status: 'active' },
@@ -586,7 +588,7 @@ export class DashboardReportsService {
       partyLoans: { title: 'Loan Taken A/c', lines: loansTakenLines, total: partyLoansTotal },
       profit,
       totalLiabilities,
-      fixedAssets: { title: 'Fixed Assets', lines: fixedAssetLines, total: fixedAssetsTotal },
+      fixedAssets: { title: BS_INVESTMENT_PAYOUTS_TITLE, lines: fixedAssetLines, total: fixedAssetsTotal },
       balances: { title: 'Balance', lines: balanceLines, total: balancesTotal },
       loansGiven: { title: 'Loan / Advance', lines: loansGivenLines, total: loansGivenTotal },
       totalAssets,

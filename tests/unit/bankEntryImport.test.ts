@@ -37,6 +37,7 @@ function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
     vendorMaps: emptyVendorMaps(),
     secondarySitesByName: new Map(),
     secondarySitesById: new Map(),
+    activeLoans: [],
     ...partial,
   }
 }
@@ -406,5 +407,10 @@ describe('P&L commission line', () => {
     expect(src.resolvePnlCommissionSiteId('Unknown', mainSites, secondaryToMain)).toBe(
       src.PNL_UNASSIGNED_SITE_ID,
     )
+  })
+
+  it('labels investment payouts instead of Fixed Assets on the balance sheet', async () => {
+    const src = await import('../../src/services/dashboard/dashboardReports.service.js')
+    expect(src.BS_INVESTMENT_PAYOUTS_TITLE).toBe('Investment Payouts')
   })
 })
