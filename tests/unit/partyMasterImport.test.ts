@@ -58,7 +58,6 @@ describe('cross-master agency import skip', () => {
     const key = agencyImportDuplicateKey({
       party: 'Shared Name',
       district: 'Pune',
-      status: 'active',
     })
 
     const result = await importService.run(

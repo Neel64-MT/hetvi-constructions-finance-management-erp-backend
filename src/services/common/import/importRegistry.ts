@@ -23,21 +23,27 @@ export const districtImportSchema = z.object({
 
 export type DistrictImportRow = z.infer<typeof districtImportSchema>
 
-/** Agency import: Party + optional District (+ optional status). */
+/** Agency import: Party (+ aliases) and optional District. Status is always active. */
 export const agencyImportSchema = z.object({
   party: z.string().trim().min(1).max(255),
-  district: z.string().trim().max(255).optional().default(''),
-  status: z.enum(['active', 'inactive']).default('active'),
+  district: z
+    .union([z.string(), z.null(), z.undefined()])
+    .transform((v) => (v == null ? '' : String(v).trim()))
+    .pipe(z.string().max(255)),
 })
 
-export type AgencyImportRow = z.infer<typeof agencyImportSchema> & { districtId?: string }
+export type AgencyImportRow = z.infer<typeof agencyImportSchema> & { districtId?: string | null }
+
+function normalizeHeaderKey(key: string): string {
+  return key.replace(/\u00a0/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ')
+}
 
 export function normalizeAgencyRawRow(raw: Record<string, string>): Record<string, string> {
   // Excel headers are free-form; normalize by matching lowercase header keys.
   const lowerByHeader: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw)) {
     if (!k) continue
-    lowerByHeader[k.trim().toLowerCase()] = v
+    lowerByHeader[normalizeHeaderKey(k)] = v
   }
 
   const party =
@@ -47,10 +53,15 @@ export function normalizeAgencyRawRow(raw: Record<string, string>): Record<strin
     lowerByHeader['agency name'] ??
     lowerByHeader['name'] ??
     ''
-  const district = lowerByHeader['district'] ?? ''
-  const status = lowerByHeader['status'] ?? 'active'
+  const district =
+    lowerByHeader['district'] ??
+    lowerByHeader['district name'] ??
+    ''
 
-  return { party: String(party).trim(), district: String(district).trim(), status: String(status).trim() || 'active' }
+  return {
+    party: String(party ?? '').trim(),
+    district: String(district ?? '').trim(),
+  }
 }
 
 export function agencyImportDuplicateKey(row: AgencyImportRow): string {

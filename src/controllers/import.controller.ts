@@ -89,9 +89,9 @@ function ensureImporters(): void {
       const errors: { row: number; field?: string; message: string }[] = []
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i]
-        const districtName = row.district.trim()
+        const districtName = (row.district ?? '').trim()
         if (!districtName) {
-          prepared.push({ ...row, districtId: undefined })
+          prepared.push({ ...row, district: '', districtId: null })
           continue
         }
         const districtId = districtByName.get(districtName.toLowerCase())
@@ -113,7 +113,7 @@ function ensureImporters(): void {
           tx.agency.create({
             data: {
               name: row.party.trim(),
-              status: row.status,
+              status: 'active',
               ...(row.districtId ? { district: { connect: { id: row.districtId } } } : {}),
             },
             select: { id: true },

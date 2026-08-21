@@ -57,7 +57,6 @@ export async function findExistingAgencyImportKeys(keys: string[]): Promise<Set<
     const k = agencyImportDuplicateKey({
       party: row.name,
       district: row.district?.name ?? '',
-      status: 'active',
     } satisfies AgencyImportRow)
     if (keySet.has(k)) existing.add(k)
   }
