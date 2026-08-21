@@ -31,6 +31,7 @@ import {
 } from './loanImport.js'
 
 export type RowOutcome =
+  | { kind: 'ignore'; excelRow: number }
   | { kind: 'skip'; excelRow: number; reason: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
   | { kind: 'fail'; excelRow: number; reason: string; field?: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
   | { kind: 'ok'; value: ValidatedImportRow; mapped: Sheet1MappedRow }
@@ -161,9 +162,9 @@ export function classifySheet1Row(
 ): RowOutcome {
   const mapped = mapRawToSheet1(raw)
 
-  // Skip Opening / summary rows
+  // Opening / summary rows are ignored (not counted or written to the import log)
   if (isOpeningRow(mapped)) {
-    return { kind: 'skip', excelRow: raw.excelRow, reason: 'OPENING: balance row skipped', raw: raw.cells, mapped }
+    return { kind: 'ignore', excelRow: raw.excelRow }
   }
 
   // Skip cash-withdrawal-like rows (except TRF which has a real party)

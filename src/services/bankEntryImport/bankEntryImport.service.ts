@@ -4,7 +4,6 @@ import { logger } from '../../config/logger.js'
 import { AuditAction } from '../../enums/auditAction.enum.js'
 import { prisma } from '../../database/prisma.client.js'
 import { importJobRepository } from '../../repositories/importJob.repository.js'
-import { storedFileRepository } from '../../repositories/storedFile.repository.js'
 import { ConflictError, NotFoundError, ValidationAppError } from '../../shared/exceptions/AppError.js'
 import { logCommonAudit } from '../../shared/audit/auditCommon.js'
 import { paginatedResult } from '../../shared/utils/index.js'
@@ -17,7 +16,6 @@ import { getJobQueue } from '../common/queue/index.js'
 import { JOB_TYPES } from '../common/queue/jobQueue.js'
 import { scanUploadedBuffer } from '../common/virusScan.js'
 import { validateActiveBank } from '../finance/financeValidation.service.js'
-import { localStorageProvider } from '../common/storage/localStorageProvider.js'
 import type {
   ListImportJobRowsQuery,
   ListImportJobsQuery,
@@ -473,18 +471,7 @@ export class BankEntryImportService {
       throw new NotFoundError('Import job not found')
     }
 
-    if (job.logFileId) {
-      const file = await storedFileRepository.findById(job.logFileId)
-      if (file) {
-        const buffer = await localStorageProvider.getBuffer(file.storageKey)
-        return {
-          buffer,
-          contentType: file.mimeType,
-          filename: file.originalName || 'bank-entry-import-log.xlsx',
-        }
-      }
-    }
-
+    // Always rebuild so opening-balance rows are omitted from the Failed sheet
     const rows = await importJobRepository.listAllRows(jobId)
     return buildCombinedImportLogFromRows(rows)
   }

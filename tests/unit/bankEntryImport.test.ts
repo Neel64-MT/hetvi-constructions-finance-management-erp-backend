@@ -157,14 +157,13 @@ describe('Sheet1 classify', () => {
     expect(outcome.kind).toBe('fail')
   })
 
-  it('skips Opening rows', () => {
+  it('ignores Opening rows without logging them as skips', () => {
     const outcome = classifySheet1Row(
       raw(4, { ...baseCells, Date: '', 'Party Name': 'Opening', Type: '' }),
       masters(),
       new Set(),
     )
-    expect(outcome.kind).toBe('skip')
-    if (outcome.kind === 'skip') expect(outcome.reason).toMatch(/OPENING/i)
+    expect(outcome.kind).toBe('ignore')
   })
 
   it('skips Cash W/d rows unless Type is TRF', () => {

@@ -15,12 +15,20 @@ import {
   getImportResource,
   listImportResources,
   normalizeAgencyRawRow,
+  normalizeSecondarySiteRawRow,
+  normalizeSiteRawRow,
   normalizeVendorRawRow,
   registerImportResource,
+  secondarySiteImportDuplicateKey,
+  secondarySiteImportSchema,
+  siteImportDuplicateKey,
+  siteImportSchema,
   vendorImportDuplicateKey,
   vendorImportSchema,
   type AgencyImportRow,
   type DistrictImportRow,
+  type SecondarySiteImportRow,
+  type SiteImportRow,
   type VendorImportRow,
 } from '../services/common/import/importRegistry.js'
 import {
@@ -139,6 +147,111 @@ function ensureImporters(): void {
             data: {
               name: row.party.trim(),
               status: row.status,
+            },
+            select: { id: true },
+          }),
+        ),
+      )
+      return created.map((c) => c.id)
+    },
+  })
+
+  registerImportResource({
+    resource: 'sites',
+    schema: siteImportSchema as z.ZodType<SiteImportRow>,
+    normalizeRawRow: normalizeSiteRawRow,
+    shouldSkipNormalized: (normalized) => !normalized.site?.trim(),
+    duplicateKey: siteImportDuplicateKey,
+    existingPolicy: 'skip',
+    findExistingKeys: async (keys: string[]) => {
+      const keySet = new Set(keys.map((k) => k.trim().toLowerCase()))
+      const rows = await prisma.site.findMany({
+        where: { deletedAt: null, parentSiteId: null },
+        select: { name: true },
+      })
+      return new Set(
+        rows.map((r) => r.name.trim().toLowerCase()).filter((n) => keySet.has(n)),
+      )
+    },
+    insertMany: async (rows: SiteImportRow[], tx) => {
+      const created = await Promise.all(
+        rows.map((row) =>
+          tx.site.create({
+            data: {
+              name: row.site.trim(),
+              status: 'active',
+            },
+            select: { id: true },
+          }),
+        ),
+      )
+      return created.map((c) => c.id)
+    },
+  })
+
+  registerImportResource({
+    resource: 'secondary-sites',
+    schema: secondarySiteImportSchema as z.ZodType<SecondarySiteImportRow>,
+    normalizeRawRow: normalizeSecondarySiteRawRow,
+    shouldSkipNormalized: (normalized) => !normalized.name?.trim(),
+    duplicateKey: secondarySiteImportDuplicateKey,
+    existingPolicy: 'skip',
+    findExistingKeys: async (keys: string[]) => {
+      const keySet = new Set(keys.map((k) => k.trim().toLowerCase()))
+      const rows = await prisma.secondarySite.findMany({
+        where: { deletedAt: null },
+        select: {
+          name: true,
+          site: { select: { name: true } },
+        },
+      })
+      const existing = new Set<string>()
+      for (const row of rows) {
+        const key = `${(row.site?.name ?? '').trim().toLowerCase()}::${row.name.trim().toLowerCase()}`
+        if (keySet.has(key)) existing.add(key)
+      }
+      return existing
+    },
+    prepareRows: async (rows, rowNumbers) => {
+      const sites = await prisma.site.findMany({
+        where: { deletedAt: null, parentSiteId: null, status: 'active' },
+        select: { id: true, name: true },
+      })
+      const siteByName = new Map(sites.map((s) => [s.name.trim().toLowerCase(), s.id]))
+      const prepared: SecondarySiteImportRow[] = []
+      const errors: { row: number; field?: string; message: string }[] = []
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        const siteName = row.site.trim()
+        if (!siteName) {
+          errors.push({
+            row: rowNumbers[i],
+            field: 'site',
+            message: 'Main site is required (Site or Site Name)',
+          })
+          continue
+        }
+        const siteId = siteByName.get(siteName.toLowerCase())
+        if (!siteId) {
+          errors.push({
+            row: rowNumbers[i],
+            field: 'site',
+            message: `Unknown or inactive main site: ${row.site}`,
+          })
+          continue
+        }
+        prepared.push({ ...row, siteId })
+      }
+      return { rows: prepared, errors }
+    },
+    insertMany: async (rows: SecondarySiteImportRow[], tx) => {
+      const created = await Promise.all(
+        rows.map((row) =>
+          tx.secondarySite.create({
+            data: {
+              name: row.name.trim(),
+              status: 'active',
+              site: { connect: { id: row.siteId! } },
             },
             select: { id: true },
           }),

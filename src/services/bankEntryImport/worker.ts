@@ -55,6 +55,7 @@ import {
 import { processLoanImportRow } from './loanImport.js'
 import { processCashEntryImport } from '../cashEntryImport/worker.js'
 import { processBillImport } from '../billImport/worker.js'
+import { userFacingErrorMessage } from '../../shared/errors/userFacingMessage.js'
 
 function buildJobMapping(headers: string[]) {
   return {
@@ -582,6 +583,11 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
         unresolvedVendorMap,
         unresolvedSecondaryMap,
       )
+      if (outcome.kind === 'ignore') {
+        // Opening balance / summary rows — advance progress only; omit from skip counts and import log
+        processedRows += 1
+        continue
+      }
       if (outcome.kind === 'skip') {
         skippedCount += 1
         processedRows += 1
@@ -733,7 +739,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       } catch (err) {
         failedCount += 1
         processedRows += 1
-        const message = err instanceof Error ? err.message : 'Loan import failed'
+        const message = userFacingErrorMessage(err, 'This loan row could not be imported. Please review Party Name and Bank Type, then try again.')
         logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'failed', reason: message })
         await importJobRepository.createRows([
           { jobId, excelRow: item.excelRow, status: 'failed', reason: message, raw: item.raw },
@@ -782,7 +788,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       } catch (err) {
         failedCount += 1
         processedRows += 1
-        const message = err instanceof Error ? err.message : 'Secondary bill creation failed'
+        const message = userFacingErrorMessage(err, 'This secondary-site bill row could not be imported. Please review the data and try again.')
         logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'failed', reason: message })
         await importJobRepository.createRows([{ jobId, excelRow: item.excelRow, status: 'failed', reason: message, raw: item.raw }])
       }
@@ -856,7 +862,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
         } catch (err) {
           failedCount += 1
           processedRows += 1
-          const message = err instanceof Error ? err.message : 'TRF transfer creation failed'
+          const message = userFacingErrorMessage(err, 'This transfer row could not be imported. Please review Bank Type and amounts, then try again.')
           logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'failed', reason: message })
           await importJobRepository.createRows([{ jobId, excelRow: item.excelRow, status: 'failed', reason: message, raw: item.raw }])
         }
@@ -1004,7 +1010,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
             } catch (err) {
               failedCount += 1
               processedRows += 1
-              const message = err instanceof Error ? err.message : 'Row import failed'
+              const message = userFacingErrorMessage(err, 'This row could not be imported. Please review the data and try again.')
               logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'failed', reason: message })
               await importJobRepository.createRows(
                 [{ jobId, excelRow: item.excelRow, status: 'failed', reason: message, raw: item.raw }],
@@ -1056,7 +1062,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     )
     await notifyComplete(jobId)
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected import failure'
+    const message = userFacingErrorMessage(err, 'The import could not be completed. Please try again or contact support.')
     logger.error({ err, jobId }, 'Bank entry import unexpected exception')
     await importJobRepository.update(jobId, {
       status: 'failed',

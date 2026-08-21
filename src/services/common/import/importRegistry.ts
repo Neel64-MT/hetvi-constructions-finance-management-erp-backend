@@ -103,3 +103,72 @@ export function normalizeVendorRawRow(raw: Record<string, string>): Record<strin
 export function vendorImportDuplicateKey(row: VendorImportRow): string {
   return row.party.trim().toLowerCase()
 }
+
+/** Site import: Site / Site Name. Status is always active (main sites only). */
+export const siteImportSchema = z.object({
+  site: z.string().trim().min(1).max(255),
+})
+
+export type SiteImportRow = z.infer<typeof siteImportSchema>
+
+export function normalizeSiteRawRow(raw: Record<string, string>): Record<string, string> {
+  const lowerByHeader: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue
+    lowerByHeader[normalizeHeaderKey(k)] = v
+  }
+
+  const site =
+    lowerByHeader['site'] ??
+    lowerByHeader['site name'] ??
+    lowerByHeader['name'] ??
+    ''
+
+  return {
+    site: String(site ?? '').trim(),
+  }
+}
+
+export function siteImportDuplicateKey(row: SiteImportRow): string {
+  return row.site.trim().toLowerCase()
+}
+
+/** Secondary site import: Secondary Site Name + main Site / Site Name. Status always active. */
+export const secondarySiteImportSchema = z.object({
+  name: z.string().trim().min(1).max(255),
+  site: z.string().trim().min(1).max(255),
+})
+
+export type SecondarySiteImportRow = z.infer<typeof secondarySiteImportSchema> & {
+  siteId?: string
+}
+
+export function normalizeSecondarySiteRawRow(raw: Record<string, string>): Record<string, string> {
+  const lowerByHeader: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue
+    lowerByHeader[normalizeHeaderKey(k)] = v
+  }
+
+  const name =
+    lowerByHeader['secondary site name'] ??
+    lowerByHeader['secondary site'] ??
+    lowerByHeader['reference site name'] ??
+    lowerByHeader['name'] ??
+    ''
+  const site =
+    lowerByHeader['site'] ??
+    lowerByHeader['site name'] ??
+    lowerByHeader['main site'] ??
+    lowerByHeader['main site name'] ??
+    ''
+
+  return {
+    name: String(name ?? '').trim(),
+    site: String(site ?? '').trim(),
+  }
+}
+
+export function secondarySiteImportDuplicateKey(row: SecondarySiteImportRow): string {
+  return `${row.site.trim().toLowerCase()}::${row.name.trim().toLowerCase()}`
+}

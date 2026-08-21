@@ -35,6 +35,7 @@ import {
   classifyBillRegisterRow,
 } from './validate.js'
 import { mapRawToBillRegister } from './mapping.js'
+import { userFacingErrorMessage } from '../../shared/errors/userFacingMessage.js'
 
 function failLogFromRaw(
   excelRow: number,
@@ -413,7 +414,7 @@ export async function processBillImport(job: QueueJob): Promise<void> {
         })
       } catch (err) {
         failedCount += 1
-        const reason = err instanceof Error ? err.message : 'Insert failed'
+        const reason = userFacingErrorMessage(err, 'This bill row could not be imported. Please review the data and try again.')
         logFailed.push(failLogFromRaw(row.excelRow, 'failed', reason, row.cells))
         await prisma.importJobRow.create({
           data: {
@@ -449,7 +450,7 @@ export async function processBillImport(job: QueueJob): Promise<void> {
     await invalidateDashboardCache()
     await notifyComplete(jobId)
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Bill import failed'
+    const message = userFacingErrorMessage(err, 'The bill import could not be completed. Please try again or contact support.')
     logger.error({ err, jobId }, 'Bill import unexpected exception')
     await importJobRepository.update(jobId, {
       status: 'failed',
