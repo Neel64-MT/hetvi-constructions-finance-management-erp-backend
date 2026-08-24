@@ -192,7 +192,7 @@ export class UserAdminService {
       const email = normalizeEmail(body.email)
       if (email !== current.email) {
         const dup = await userRepository.findByEmail(email)
-        if (dup) throw new ConflictError('A user with this email already exists')
+        if (dup && dup.id !== id) throw new ConflictError('A user with this email already exists')
       }
     }
     const districtId = body.districtId !== undefined ? body.districtId : current.districtId
