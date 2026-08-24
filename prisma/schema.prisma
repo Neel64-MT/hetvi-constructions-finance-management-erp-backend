@@ -294,6 +294,7 @@ model Site {
   parentSite  Site?           @relation("SiteHierarchy", fields: [parentSiteId], references: [id], onDelete: SetNull)
   childSites  Site[]          @relation("SiteHierarchy")
   cashEntries CashEntry[]
+  bankEntries BankEntry[]
   aliases     SiteAlias[]
   secondarySites SecondarySite[]
 
@@ -597,6 +598,7 @@ model BankEntry {
   agencyId            String?      @map("agency_id") @db.Uuid
   districtId          String?      @map("district_id") @db.Uuid
   vendorId            String?      @map("vendor_id") @db.Uuid
+  siteId              String?      @map("site_id") @db.Uuid
   reference           String?      @db.VarChar(128)
   notes               String?      @db.Text
   capexOpex           CapexOpex?   @map("capex_opex")
@@ -623,6 +625,7 @@ model BankEntry {
   agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
   vendor                Vendor?                @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  site                  Site?                  @relation(fields: [siteId], references: [id], onDelete: SetNull)
   transfer              FinanceTransfer?       @relation("BankEntryTransfer", fields: [transferId], references: [id], onDelete: SetNull)
   bill                  Bill?                  @relation(fields: [billId], references: [id], onDelete: SetNull)
   investment            Investment?            @relation(fields: [investmentId], references: [id], onDelete: SetNull)
@@ -644,6 +647,7 @@ model BankEntry {
   @@index([agencyId], map: "bank_entries_agency_id_idx")
   @@index([districtId], map: "bank_entries_district_id_idx")
   @@index([vendorId], map: "bank_entries_vendor_id_idx")
+  @@index([siteId], map: "bank_entries_site_id_idx")
   @@index([source], map: "bank_entries_source_idx")
   @@index([transferId], map: "bank_entries_transfer_id_idx")
   @@index([refundOfEntryId], map: "bank_entries_refund_of_entry_id_idx")

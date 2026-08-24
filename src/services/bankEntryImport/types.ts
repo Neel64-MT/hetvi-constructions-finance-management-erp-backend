@@ -27,11 +27,13 @@ export const SHEET1_HEADERS = [
  *  Secondary → Bill Register (commission left at 0 for the user to enter; not a BankEntry)
  *  TRF       → bank↔cash transfer (not a BankEntry, excluded from P&L)
  *  Loan      → Loan register (create loan or add repayment; linked bank entry)
- *  anything else (Site, Investor, Entry, blank) → normal BankEntry
+ *  Site      → normal BankEntry; Excel Site Name → BankEntry.siteId
+ *  anything else (Investor, Entry, blank) → normal BankEntry without site assignment
  */
 export const BANK_IMPORT_TYPE_SECONDARY = 'secondary'
 export const BANK_IMPORT_TYPE_TRF = 'trf'
 export const BANK_IMPORT_TYPE_LOAN = 'loan'
+export const BANK_IMPORT_TYPE_SITE = 'site'
 
 export type Sheet1Header = (typeof SHEET1_HEADERS)[number]
 
@@ -50,6 +52,7 @@ export const SHEET1_MAPPING_WARNINGS = [
   'Type=Secondary rows are routed to Bill Register with commission left blank for the user to enter',
   'Type=TRF rows are created as bank↔cash transfers (excluded from P&L)',
   'Type=Loan rows create or update loans in Loan register with a linked bank entry',
+  'Type=Site rows assign BankEntry.siteId from Site Name (Site / Secondary Site master)',
   'Rows whose Party Name matches an active loan may be posted as loan repayments (any Type)',
 ] as const
 
@@ -104,6 +107,8 @@ export type ValidatedBankRow = {
   bankId?: string
   vendorId?: string
   agencyId?: string
+  /** Main site resolved from Excel Site Name */
+  siteId?: string
   categoryId?: string
   subCategoryId?: string
   reference?: string

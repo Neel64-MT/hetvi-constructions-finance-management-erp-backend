@@ -53,6 +53,7 @@ function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput
     ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
     ...(query.agencyId ? { agencyId: query.agencyId } : {}),
     ...(query.districtId ? { districtId: query.districtId } : {}),
+    ...(query.siteId ? { siteId: query.siteId } : {}),
     ...(query.entryClass ? { entryClass: query.entryClass } : {}),
     ...(query.flowType ? { flowType: query.flowType } : {}),
     ...(query.entryType ? { entryType: query.entryType } : {}),
@@ -89,6 +90,7 @@ export type ImportBankEntryInput = {
   vendorId?: string
   agencyId?: string
   districtId?: string
+  siteId?: string
   categoryId?: string
   subCategoryId?: string
   reference?: string
@@ -123,6 +125,7 @@ export class BankEntryService {
         vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
         agency: body.agencyId ? { connect: { id: body.agencyId } } : undefined,
         district: body.districtId ? { connect: { id: body.districtId } } : undefined,
+        site: body.siteId ? { connect: { id: body.siteId } } : undefined,
         category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
         subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
         reference: body.reference?.trim() || null,
@@ -209,6 +212,8 @@ export class BankEntryService {
           subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
+          vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
+          site: body.siteId ? { connect: { id: body.siteId } } : undefined,
           reference: body.reference?.trim() || null,
           notes: body.notes?.trim() || null,
           capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
@@ -311,6 +316,16 @@ export class BankEntryService {
                 : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
           district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
+          ...(body.vendorId !== undefined
+            ? body.vendorId
+              ? { vendor: { connect: { id: body.vendorId } } }
+              : { vendor: { disconnect: true } }
+            : {}),
+          ...(body.siteId !== undefined
+            ? body.siteId
+              ? { site: { connect: { id: body.siteId } } }
+              : { site: { disconnect: true } }
+            : {}),
           ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
           ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),
           ...(body.capexOpex !== undefined ? { capexOpex: body.capexOpex } : {}),

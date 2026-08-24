@@ -68,7 +68,8 @@ function buildJobMapping(headers: string[]) {
 let workerRegistered = false
 
 async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise<MasterLookupMaps> {
-  const [categories, subCategories, bankMaps, vendorMaps, secondarySites, activeLoans] = await Promise.all([
+  const [categories, subCategories, bankMaps, vendorMaps, sites, siteAliases, secondarySites, activeLoans] =
+    await Promise.all([
     prisma.category.findMany({
       where: { deletedAt: null },
       select: { id: true, name: true },
@@ -79,6 +80,11 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
     }),
     loadBankResolutionMaps(),
     loadVendorLookupMaps(vendorAliasMap),
+    prisma.site.findMany({
+      where: { deletedAt: null, parentSiteId: null, status: 'active' },
+      select: { id: true, name: true },
+    }),
+    prisma.siteAlias.findMany({ select: { alias: true, siteId: true } }),
     prisma.secondarySite.findMany({
       where: { deletedAt: null, status: 'active' },
       select: { id: true, name: true, siteId: true, site: { select: { name: true } } },
@@ -95,6 +101,20 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
       orderBy: [{ loanDate: 'desc' }, { createdAt: 'desc' }],
     }),
   ])
+
+  const sitesById = new Map(sites.map((s) => [s.id, s]))
+  const sitesByName = new Map<string, { id: string; name: string }>()
+  for (const row of sites) {
+    const key = row.name.trim().toLowerCase()
+    if (key && !sitesByName.has(key)) sitesByName.set(key, { id: row.id, name: row.name })
+  }
+  for (const alias of siteAliases) {
+    const key = alias.alias.trim().toLowerCase()
+    const site = sitesById.get(alias.siteId)
+    if (key && site && !sitesByName.has(key)) {
+      sitesByName.set(key, { id: site.id, name: site.name })
+    }
+  }
 
   const secondarySitesByName = new Map<string, { id: string; siteId: string; mainSiteName: string }>()
   const secondarySitesById = new Map<string, { id: string; siteId: string; mainSiteName: string }>()
@@ -123,6 +143,7 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
     banksByName: bankMaps.banksByName,
     aliasesByName: bankMaps.aliasesByName,
     vendorMaps,
+    sitesByName,
     secondarySitesByName,
     secondarySitesById,
     activeLoans: activeLoans.map((l) => ({
@@ -981,6 +1002,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
                   vendorId,
                   agencyId,
                   districtId,
+                  siteId: item.siteId,
                   categoryId: item.categoryId,
                   subCategoryId: item.subCategoryId,
                   reference: item.reference,

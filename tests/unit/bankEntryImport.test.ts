@@ -35,6 +35,7 @@ function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
     ]),
     aliasesByName: new Map([['legacy-kotak', 'bank-kotak']]),
     vendorMaps: emptyVendorMaps(),
+    sitesByName: new Map(),
     secondarySitesByName: new Map(),
     secondarySitesById: new Map(),
     activeLoans: [],
@@ -110,6 +111,78 @@ describe('Sheet1 classify', () => {
         expect(outcome.value.reference).toBe('Ravi')
         expect(outcome.value.capexOpex).toBe('opex')
       }
+    }
+  })
+
+  it('assigns siteId from Excel Site Name only when Type is Site', () => {
+    const siteMasters = masters({
+      sitesByName: new Map([['site a', { id: 'site-main-1', name: 'Site A' }]]),
+      secondarySitesByName: new Map([
+        ['camp north', { id: 'ss-1', siteId: 'site-main-2', mainSiteName: 'Meerut' }],
+      ]),
+    })
+
+    const viaMain = classifySheet1Row(raw(4, baseCells), siteMasters, new Set())
+    expect(viaMain.kind).toBe('ok')
+    if (viaMain.kind === 'ok' && viaMain.value.kind === 'bank') {
+      expect(viaMain.value.siteId).toBe('site-main-1')
+    }
+
+    const viaSecondary = classifySheet1Row(
+      raw(4, { ...baseCells, 'Site Name': 'Camp North', 'Sr.No': '2' }),
+      siteMasters,
+      new Set(),
+    )
+    expect(viaSecondary.kind).toBe('ok')
+    if (viaSecondary.kind === 'ok' && viaSecondary.value.kind === 'bank') {
+      expect(viaSecondary.value.siteId).toBe('site-main-2')
+    }
+
+    const entryType = classifySheet1Row(
+      raw(4, { ...baseCells, Type: 'Entry', 'Sr.No': '3' }),
+      siteMasters,
+      new Set(),
+    )
+    expect(entryType.kind).toBe('ok')
+    if (entryType.kind === 'ok' && entryType.value.kind === 'bank') {
+      expect(entryType.value.siteId).toBeUndefined()
+    }
+
+    const investorType = classifySheet1Row(
+      raw(4, { ...baseCells, Type: 'Investor', 'Sr.No': '4' }),
+      siteMasters,
+      new Set(),
+    )
+    expect(investorType.kind).toBe('ok')
+    if (investorType.kind === 'ok' && investorType.value.kind === 'bank') {
+      expect(investorType.value.siteId).toBeUndefined()
+    }
+  })
+
+  it('Secondary Type still resolves secondary site from Site Name', () => {
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Type: 'Secondary',
+        'Site Name': 'Camp North',
+        'Party Name': 'Vendor Co',
+      }),
+      masters({
+        vendorMaps: {
+          vendorsByName: new Map([['vendor co', { id: 'v-1', name: 'Vendor Co' }]]),
+          agenciesByName: new Map(),
+          aliasToVendorId: {},
+        },
+        secondarySitesByName: new Map([
+          ['camp north', { id: 'ss-1', siteId: 'site-main-2', mainSiteName: 'Meerut' }],
+        ]),
+      }),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'secondary') {
+      expect(outcome.value.secondarySiteId).toBe('ss-1')
+      expect(outcome.value.mainSiteName).toBe('Meerut')
     }
   })
 

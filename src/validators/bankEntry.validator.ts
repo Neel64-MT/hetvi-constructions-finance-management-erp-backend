@@ -29,6 +29,8 @@ export const createBankEntryBodySchema = z
     subCategoryId: z.string().uuid().optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
+    vendorId: z.string().uuid().optional(),
+    siteId: z.string().uuid().optional(),
     reference: referenceSchema,
     notes: remarksSchema,
     capexOpex: capexOpexSchema,

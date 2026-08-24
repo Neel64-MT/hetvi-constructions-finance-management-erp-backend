@@ -10,6 +10,7 @@ export const bankEntryInclude = {
   agency: { select: { id: true, name: true } },
   district: { select: { id: true, name: true } },
   vendor: { select: { id: true, name: true } },
+  site: { select: { id: true, name: true } },
 } satisfies Prisma.BankEntryInclude
 
 export type BankEntryWithRelations = Prisma.BankEntryGetPayload<{ include: typeof bankEntryInclude }>

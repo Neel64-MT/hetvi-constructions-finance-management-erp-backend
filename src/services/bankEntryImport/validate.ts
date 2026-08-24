@@ -8,6 +8,7 @@ import { mapRawToSheet1 } from './mapping.js'
 import {
   BANK_IMPORT_TYPE_LOAN,
   BANK_IMPORT_TYPE_SECONDARY,
+  BANK_IMPORT_TYPE_SITE,
   BANK_IMPORT_TYPE_TRF,
   DEFAULT_CASH_SKIP_KEYWORDS,
 } from './types.js'
@@ -42,6 +43,8 @@ export type MasterLookupMaps = {
   banksByName: Map<string, { id: string; name: string; status: string }>
   aliasesByName: Map<string, string> // alias lower -> bankId
   vendorMaps: VendorLookupMaps
+  /** Main sites by lowercased name (parentSiteId null) */
+  sitesByName: Map<string, { id: string; name: string }>
   /** Unique secondary-site name → parent main site */
   secondarySitesByName: Map<string, { id: string; siteId: string; mainSiteName: string }>
   secondarySitesById: Map<string, { id: string; siteId: string; mainSiteName: string }>
@@ -439,6 +442,19 @@ export function classifySheet1Row(
     }
   }
 
+  // Site Name → siteId only when Type = Site (Secondary handled in its own branch)
+  let siteId: string | undefined
+  if (rowTypeLower === BANK_IMPORT_TYPE_SITE && mapped.siteName.trim()) {
+    const siteKey = norm(mapped.siteName)
+    const main = masters.sitesByName?.get(siteKey)
+    if (main) {
+      siteId = main.id
+    } else {
+      const ss = masters.secondarySitesByName.get(siteKey)
+      if (ss) siteId = ss.siteId
+    }
+  }
+
   const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
   const reference = mapped.ref || undefined
   const capexOpex = normalizeCapexOpex(mapped.capOp)
@@ -455,6 +471,7 @@ export function classifySheet1Row(
     bankId,
     vendorId: party.vendorId,
     agencyId: party.agencyId,
+    siteId,
     categoryId,
     subCategoryId,
     reference: reference?.slice(0, 128),
