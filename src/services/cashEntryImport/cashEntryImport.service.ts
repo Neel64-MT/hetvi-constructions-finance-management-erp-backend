@@ -358,6 +358,15 @@ export class CashEntryImportService {
     return { id: vendor.id, name: vendor.name, status: vendor.status }
   }
 
+  /** Fresh Vendor List master only (not Agency). Used by Cash import Map masters. */
+  async listVendorsForMapping() {
+    return prisma.vendor.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: { id: true, name: true, status: true },
+      orderBy: { name: 'asc' },
+    })
+  }
+
   async createEmployeeMaster(body: CreateCashMasterBody) {
     const employee = await createEmployee(body.name)
     return { id: employee.id, name: employee.name, status: employee.status }

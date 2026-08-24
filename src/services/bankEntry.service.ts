@@ -7,7 +7,7 @@ import {
   bankEntryRepository,
 } from '../repositories/bankEntry.repository.js'
 import { logFinanceAudit } from '../shared/audit/auditFinance.js'
-import { NotFoundError, ConflictError } from '../shared/exceptions/AppError.js'
+import { NotFoundError, ConflictError, ValidationAppError } from '../shared/exceptions/AppError.js'
 import { mapBankEntry } from '../shared/finance/ledgerDto.js'
 import { buildBankEntryOrderBy } from '../shared/finance/ledgerOrderBy.js'
 import { parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
@@ -30,7 +30,7 @@ import {
   assertManualSource,
   validateActiveBank,
   validateAgencyDistrict,
-  validateCategoryPair,
+  validateCategorySubCategories,
   categoryFieldsForFlow,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
@@ -50,7 +50,9 @@ function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput
   return {
     ...(query.bankId ? { bankId: query.bankId } : {}),
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
+    ...(query.subCategoryId
+      ? { entrySubCategories: { some: { subCategoryId: query.subCategoryId } } }
+      : {}),
     ...(query.agencyId ? { agencyId: query.agencyId } : {}),
     ...(query.districtId ? { districtId: query.districtId } : {}),
     ...(query.siteId ? { siteId: query.siteId } : {}),
@@ -92,10 +94,29 @@ export type ImportBankEntryInput = {
   districtId?: string
   siteId?: string
   categoryId?: string
-  subCategoryId?: string
+  subCategoryIds?: string[]
   reference?: string
   notes?: string
   capexOpex?: 'capex' | 'opex' | 'other'
+}
+
+function nestedSubCategoriesCreate(subCategoryIds: string[]) {
+  const ids = [...new Set(subCategoryIds.filter(Boolean))]
+  if (!ids.length) return undefined
+  return { create: ids.map((subCategoryId) => ({ subCategory: { connect: { id: subCategoryId } } })) }
+}
+
+async function replaceBankEntrySubCategories(
+  tx: Prisma.TransactionClient,
+  bankEntryId: string,
+  subCategoryIds: string[],
+): Promise<void> {
+  await tx.bankEntrySubCategory.deleteMany({ where: { bankEntryId } })
+  const ids = [...new Set(subCategoryIds.filter(Boolean))]
+  if (!ids.length) return
+  await tx.bankEntrySubCategory.createMany({
+    data: ids.map((subCategoryId) => ({ bankEntryId, subCategoryId })),
+  })
 }
 
 export class BankEntryService {
@@ -113,6 +134,17 @@ export class BankEntryService {
   ) {
     const mapped = bankOperationToEntry(body.operation)
     const amount = round2(body.amount)
+    const subCategoryIds = [...new Set((body.subCategoryIds ?? []).filter(Boolean))]
+    if (mapped.flowType === 'expense') {
+      // Particular → category; Details-T → sub categories. Blank/- on both is allowed.
+      // Category-only is allowed when Details-T was empty. Subs require category.
+      if (subCategoryIds.length > 0 && !body.categoryId) {
+        throw new ValidationAppError('Expense Category is required when Sub Category is set', {
+          categoryId: 'Required',
+        })
+      }
+      await validateCategorySubCategories(body.categoryId, subCategoryIds)
+    }
     return bankEntryRepository.create(
       {
         date: parseDateOnly(body.date),
@@ -127,7 +159,7 @@ export class BankEntryService {
         district: body.districtId ? { connect: { id: body.districtId } } : undefined,
         site: body.siteId ? { connect: { id: body.siteId } } : undefined,
         category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
-        subCategory: body.subCategoryId ? { connect: { id: body.subCategoryId } } : undefined,
+        entrySubCategories: nestedSubCategoriesCreate(subCategoryIds),
         reference: body.reference?.trim() || null,
         notes: body.notes?.trim() || null,
         capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
@@ -186,8 +218,8 @@ export class BankEntryService {
   async create(body: CreateBankEntryBody, req: Request) {
     const mapped = bankOperationToEntry(body.operation)
     await validateActiveBank(body.bankId)
-    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryId)
-    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
+    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryIds)
+    await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
     const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
     const amount = round2(body.amount)
     const createdById = req.user?.id
@@ -209,7 +241,7 @@ export class BankEntryService {
           flowType: mapped.flowType,
           bank: { connect: { id: body.bankId } },
           category: categories.categoryId ? { connect: { id: categories.categoryId } } : undefined,
-          subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
+          entrySubCategories: nestedSubCategoriesCreate(categories.subCategoryIds),
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
           vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
@@ -252,12 +284,17 @@ export class BankEntryService {
     const mapped = bankOperationToEntry(operation)
     const bankId = body.bankId ?? current.bankId
     await validateActiveBank(bankId)
+    const existingSubs = await prisma.bankEntrySubCategory.findMany({
+      where: { bankEntryId: id },
+      select: { subCategoryId: true },
+    })
+    const existingSubIds = existingSubs.map((s) => s.subCategoryId)
     const categories = categoryFieldsForFlow(
       mapped.flowType,
       body.categoryId !== undefined ? body.categoryId : current.categoryId,
-      body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
+      body.subCategoryIds !== undefined ? body.subCategoryIds ?? [] : existingSubIds,
     )
-    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
+    await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
     const geo = await validateAgencyDistrict(
       body.agencyId !== undefined ? body.agencyId : current.agencyId,
       body.districtId !== undefined ? body.districtId : current.districtId,
@@ -276,6 +313,11 @@ export class BankEntryService {
         })
       }
     }
+
+    const shouldReplaceSubs =
+      mapped.flowType === 'income' ||
+      body.subCategoryIds !== undefined ||
+      body.categoryId === null
 
     const row = await prisma.$transaction(async (tx) => {
       await lockBankRow(tx, bankId)
@@ -307,13 +349,6 @@ export class BankEntryService {
               : body.categoryId === null
                 ? { disconnect: true }
                 : undefined,
-          subCategory: categories.subCategoryId
-            ? { connect: { id: categories.subCategoryId } }
-            : mapped.flowType === 'income'
-              ? { disconnect: true }
-              : body.subCategoryId === null
-                ? { disconnect: true }
-                : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
           district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
           ...(body.vendorId !== undefined
@@ -336,6 +371,9 @@ export class BankEntryService {
         },
         tx,
       )
+      if (shouldReplaceSubs) {
+        await replaceBankEntrySubCategories(tx, id, categories.subCategoryIds)
+      }
       await recalculateBankSnapshots(tx, bankId)
       if (body.bankId && body.bankId !== current.bankId) {
         await recalculateBankSnapshots(tx, current.bankId)

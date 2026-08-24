@@ -38,6 +38,7 @@ export const CASH_SHEET1_MAPPING_WARNINGS = [
   'Ch No. and Bank Type are not stored on CashEntry',
   'Sr.No is used only for in-file uniqueness; duplicate Sr.No aborts the job',
   'Site Name maps to Site or Reference Site (whole value, e.g. Amethi-2 stays Amethi-2)',
+  'Site Name values Investment, Loan, Upad, and similar Type labels are ignored (not mapped as sites)',
   'Ref maps to Employee (same master as Paymentor)',
   'Contractor maps to Vendor; Paymentor maps to Employee',
 ] as const
@@ -95,7 +96,7 @@ export type ValidatedCashImportRow = {
   operation: 'income' | 'expense'
   amount: number
   categoryId?: string
-  subCategoryId?: string
+  subCategoryIds?: string[]
   siteId?: string
   refSiteId?: string
   vendorId?: string

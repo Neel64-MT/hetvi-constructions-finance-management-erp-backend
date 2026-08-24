@@ -272,14 +272,38 @@ model SubCategory {
   createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  category    Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  bankEntries BankEntry[]
-  cashEntries CashEntry[]
+  category              Category                @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  bankEntrySubCategories BankEntrySubCategory[]
+  cashEntrySubCategories CashEntrySubCategory[]
 
   @@index([categoryId], map: "sub_categories_category_id_idx")
   @@index([status], map: "sub_categories_status_idx")
   @@index([deletedAt, status], map: "sub_categories_deleted_status_idx")
   @@map("sub_categories")
+}
+
+model BankEntrySubCategory {
+  bankEntryId   String @map("bank_entry_id") @db.Uuid
+  subCategoryId String @map("sub_category_id") @db.Uuid
+
+  bankEntry   BankEntry   @relation(fields: [bankEntryId], references: [id], onDelete: Cascade)
+  subCategory SubCategory @relation(fields: [subCategoryId], references: [id], onDelete: Restrict)
+
+  @@id([bankEntryId, subCategoryId])
+  @@index([subCategoryId], map: "bank_entry_sub_categories_sub_category_id_idx")
+  @@map("bank_entry_sub_categories")
+}
+
+model CashEntrySubCategory {
+  cashEntryId   String @map("cash_entry_id") @db.Uuid
+  subCategoryId String @map("sub_category_id") @db.Uuid
+
+  cashEntry   CashEntry   @relation(fields: [cashEntryId], references: [id], onDelete: Cascade)
+  subCategory SubCategory @relation(fields: [subCategoryId], references: [id], onDelete: Restrict)
+
+  @@id([cashEntryId, subCategoryId])
+  @@index([subCategoryId], map: "cash_entry_sub_categories_sub_category_id_idx")
+  @@map("cash_entry_sub_categories")
 }
 
 model Site {
@@ -457,6 +481,7 @@ enum ImportJobStatus {
   processing
   needs_bank_mapping
   needs_master_mapping
+  needs_category_mapping
   completed
   partial
   failed
@@ -594,7 +619,6 @@ model BankEntry {
   flowType            FlowType?    @map("flow_type")
   bankId              String       @map("bank_id") @db.Uuid
   categoryId          String?      @map("category_id") @db.Uuid
-  subCategoryId       String?      @map("sub_category_id") @db.Uuid
   agencyId            String?      @map("agency_id") @db.Uuid
   districtId          String?      @map("district_id") @db.Uuid
   vendorId            String?      @map("vendor_id") @db.Uuid
@@ -621,7 +645,7 @@ model BankEntry {
 
   bank                  Bank                   @relation(fields: [bankId], references: [id], onDelete: Restrict)
   category              Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subCategory           SubCategory?           @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  entrySubCategories    BankEntrySubCategory[]
   agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
   vendor                Vendor?                @relation(fields: [vendorId], references: [id], onDelete: SetNull)
@@ -670,7 +694,6 @@ model CashEntry {
   entryClass          EntryClass   @map("entry_class")
   flowType            FlowType?    @map("flow_type")
   categoryId          String?      @map("category_id") @db.Uuid
-  subCategoryId       String?      @map("sub_category_id") @db.Uuid
   agencyId            String?      @map("agency_id") @db.Uuid
   districtId          String?      @map("district_id") @db.Uuid
   siteId              String?      @map("site_id") @db.Uuid
@@ -698,7 +721,7 @@ model CashEntry {
   updatedAt           DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   category              Category?              @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  subCategory           SubCategory?           @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  entrySubCategories    CashEntrySubCategory[]
   agency                Agency?                @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   district              District?              @relation(fields: [districtId], references: [id], onDelete: SetNull)
   site                  Site?                  @relation(fields: [siteId], references: [id], onDelete: SetNull)

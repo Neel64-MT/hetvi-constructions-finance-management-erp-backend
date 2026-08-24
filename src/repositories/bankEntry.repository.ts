@@ -6,7 +6,9 @@ const active: Prisma.BankEntryWhereInput = { deletedAt: null }
 export const bankEntryInclude = {
   bank: { select: { id: true, name: true } },
   category: { select: { id: true, name: true } },
-  subCategory: { select: { id: true, name: true } },
+  entrySubCategories: {
+    include: { subCategory: { select: { id: true, name: true } } },
+  },
   agency: { select: { id: true, name: true } },
   district: { select: { id: true, name: true } },
   vendor: { select: { id: true, name: true } },

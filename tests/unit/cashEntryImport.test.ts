@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest'
 import {
   parsePositiveAmount,
   parseSheet1Date,
+  isNonSitePlaceholderName,
 } from '../../src/services/common/import/excelCells.js'
 import { mapRawToCashSheet1 } from '../../src/services/cashEntryImport/mapping.js'
 import {
   checkSrNoDuplicates,
   classifyCashSheet1Row,
 } from '../../src/services/cashEntryImport/validate.js'
-import type { CashMasterLookupMaps } from '../../src/services/cashEntryImport/masterResolve.js'
+import {
+  resolveCashEntrySites,
+  type CashMasterLookupMaps,
+} from '../../src/services/cashEntryImport/masterResolve.js'
 import type { ImportRawRow } from '../../src/services/cashEntryImport/types.js'
 
 function raw(excelRow: number, cells: Record<string, string>): ImportRawRow {
@@ -185,6 +189,27 @@ describe('cash import classify', () => {
     }
   })
 
+  it('ignores Investment / Loan Site Name placeholders (not real sites)', () => {
+    expect(isNonSitePlaceholderName('Investment')).toBe(true)
+    expect(isNonSitePlaceholderName('Loan')).toBe(true)
+    expect(isNonSitePlaceholderName('Amethi-2')).toBe(false)
+
+    const resolved = resolveCashEntrySites(masters(), 'Investment')
+    expect(resolved.siteId).toBeUndefined()
+    expect(resolved.refSiteId).toBeUndefined()
+
+    const outcome = classifyCashSheet1Row(
+      raw(4, { ...baseCells, Site: 'Investment', Ref: '' }),
+      masters(),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') {
+      expect(outcome.value.siteId).toBeUndefined()
+      expect(outcome.value.refSiteId).toBeUndefined()
+    }
+  })
+
   it('prefers Paymentor over Ref when both resolve to employees', () => {
     const outcome = classifyCashSheet1Row(
       raw(4, {
@@ -233,7 +258,31 @@ describe('cash import classify', () => {
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok') {
       expect(outcome.value.categoryId).toBeUndefined()
-      expect(outcome.value.subCategoryId).toBeUndefined()
+      expect(outcome.value.subCategoryIds).toBeUndefined()
+    }
+  })
+
+  it('resolves multiple comma-separated Details-T sub categories', () => {
+    const maps = masters({
+      categoriesByName: new Map([['materials', { id: 'cat-1', name: 'Materials' }]]),
+      subCategoriesByKey: new Map([
+        ['cat-1::repairing', { id: 'sub-r', categoryId: 'cat-1', name: 'Repairing' }],
+        ['cat-1::jointing', { id: 'sub-j', categoryId: 'cat-1', name: 'Jointing' }],
+      ]),
+    })
+    const outcome = classifyCashSheet1Row(
+      raw(4, {
+        ...baseCells,
+        Particular: 'Materials',
+        'Details-T': 'Repairing, Jointing',
+      }),
+      maps,
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') {
+      expect(outcome.value.categoryId).toBe('cat-1')
+      expect(outcome.value.subCategoryIds).toEqual(['sub-r', 'sub-j'])
     }
   })
 

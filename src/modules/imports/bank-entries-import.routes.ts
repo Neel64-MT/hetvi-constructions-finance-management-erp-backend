@@ -5,10 +5,12 @@ import {
   downloadBankEntryImportLog,
   getBankEntryImportJob,
   getUnresolvedBanks,
+  getUnresolvedCategories,
   getUnresolvedVendors,
   listBankEntryImportJobRows,
   listBankEntryImportJobs,
   resolveBanks,
+  resolveCategories,
   resolveVendors,
   resumeBankEntryImportJob,
   retryBankEntryImportJob,
@@ -24,6 +26,7 @@ import {
   listImportJobRowsQuerySchema,
   listImportJobsQuerySchema,
   resolveBanksBodySchema,
+  resolveCategoriesBodySchema,
   resolveVendorsBodySchema,
   retryImportJobBodySchema,
 } from '../../validators/bankEntryImport.validator.js'
@@ -85,6 +88,20 @@ router.post(
   requirePermissions(PERMISSIONS.IMPORT_EXECUTE, PERMISSIONS.FINANCE_WRITE),
   validate({ params: importJobIdParamSchema, body: resolveVendorsBodySchema }),
   resolveVendors,
+)
+
+router.get(
+  '/jobs/:jobId/unresolved-categories',
+  requirePermissions(PERMISSIONS.IMPORT_EXECUTE),
+  validate({ params: importJobIdParamSchema }),
+  getUnresolvedCategories,
+)
+
+router.post(
+  '/jobs/:jobId/resolve-categories',
+  requirePermissions(PERMISSIONS.IMPORT_EXECUTE, PERMISSIONS.FINANCE_WRITE),
+  validate({ params: importJobIdParamSchema, body: resolveCategoriesBodySchema }),
+  resolveCategories,
 )
 
 router.post(

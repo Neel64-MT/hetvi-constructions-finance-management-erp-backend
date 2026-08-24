@@ -1,8 +1,10 @@
 import {
+  isEmptyAmountCell,
   normalizeCapexOpex,
   parsePositiveAmount,
   parseSheet1Date,
 } from '../common/import/excelCells.js'
+import { splitDetailsSubAliases } from '../bankEntryImport/categoryResolve.js'
 import { checkSrNoDuplicates } from '../bankEntryImport/validate.js'
 import { mapRawToCashSheet1 } from './mapping.js'
 import {
@@ -62,8 +64,8 @@ export function classifyCashSheet1Row(
     }
   }
 
-  const hasIncome = mapped.incomeRaw.trim().length > 0
-  const hasExpense = mapped.expenseRaw.trim().length > 0
+  const hasIncome = !isEmptyAmountCell(mapped.incomeRaw)
+  const hasExpense = !isEmptyAmountCell(mapped.expenseRaw)
   if (hasIncome && hasExpense) {
     return {
       kind: 'fail',
@@ -118,14 +120,18 @@ export function classifyCashSheet1Row(
   fileDupKeys.add(dupKey)
 
   let categoryId: string | undefined
-  let subCategoryId: string | undefined
+  let subCategoryIds: string[] | undefined
   if (mapped.particular) {
     const cat = masters.categoriesByName.get(norm(mapped.particular))
     if (cat) {
       categoryId = cat.id
       if (mapped.detailsT) {
-        const sub = masters.subCategoriesByKey.get(`${cat.id}::${norm(mapped.detailsT)}`)
-        if (sub) subCategoryId = sub.id
+        const ids: string[] = []
+        for (const detailAlias of splitDetailsSubAliases(mapped.detailsT)) {
+          const sub = masters.subCategoriesByKey.get(`${cat.id}::${norm(detailAlias)}`)
+          if (sub && !ids.includes(sub.id)) ids.push(sub.id)
+        }
+        if (ids.length) subCategoryIds = ids
       }
     }
   }
@@ -148,7 +154,7 @@ export function classifyCashSheet1Row(
       operation,
       amount,
       categoryId,
-      subCategoryId,
+      subCategoryIds,
       siteId,
       refSiteId,
       vendorId,

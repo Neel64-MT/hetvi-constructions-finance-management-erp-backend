@@ -5,6 +5,7 @@ import {
   createCashImportSecondarySite,
   createCashImportSite,
   createCashImportVendor,
+  listCashImportVendors,
   downloadCashEntryImportErrors,
   downloadCashEntryImportLog,
   getCashEntryImportJob,
@@ -54,6 +55,12 @@ router.post(
   requirePermissions(PERMISSIONS.IMPORT_EXECUTE, PERMISSIONS.FINANCE_WRITE),
   validate({ body: createCashSecondarySiteBodySchema }),
   createCashImportSecondarySite,
+)
+
+router.get(
+  '/masters/vendors',
+  requirePermissions(PERMISSIONS.IMPORT_EXECUTE),
+  listCashImportVendors,
 )
 
 router.post(

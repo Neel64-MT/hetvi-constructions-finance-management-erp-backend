@@ -16,6 +16,7 @@ import { invalidateDashboardCache } from '../common/cache/index.js'
 import { notificationService } from '../common/notification/notification.service.js'
 import { type QueueJob } from '../common/queue/jobQueue.js'
 import { localStorageProvider } from '../common/storage/localStorageProvider.js'
+import { isNonSitePlaceholderName } from '../common/import/excelCells.js'
 import { mapCashImportJobDto } from './jobDto.js'
 import { loadCashMasterMaps } from './masterResolve.js'
 import { readCashSheet1Workbook } from './reader.js'
@@ -71,8 +72,8 @@ function collectUnresolvedMasters(
   employees: Map<string, UnresolvedMasterAlias>,
 ): void {
   const siteName = mapped.siteName.trim()
-  // Site Name is one whole label. Only map-masters if missing from both Site and Reference Site.
-  if (siteName && !item.siteId && !item.refSiteId) {
+  // Skip blank/dash and Type-like placeholders (Investment, Loan, …) — not real sites.
+  if (siteName && !isNonSitePlaceholderName(siteName) && !item.siteId && !item.refSiteId) {
     bumpUnresolved(sites, siteName, item.excelRow)
   }
   if (mapped.contractor.trim() && !item.vendorId) {
@@ -454,7 +455,7 @@ export async function processCashEntryImport(job: QueueJob): Promise<void> {
                 title: item.title,
                 amount: item.amount,
                 categoryId: item.categoryId,
-                subCategoryId: item.subCategoryId,
+                subCategoryIds: item.subCategoryIds,
                 siteId: item.siteId,
                 refSiteId: item.refSiteId,
                 vendorId: item.vendorId,

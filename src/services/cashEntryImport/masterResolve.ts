@@ -10,6 +10,7 @@ import {
   loadSecondarySiteMaps,
 } from './secondarySiteResolve.js'
 import { invalidateLookupsCache } from '../common/cache/index.js'
+import { isNonSitePlaceholderName } from '../common/import/excelCells.js'
 
 export { siteResolutionAlias } from '../common/import/siteComposite.js'
 
@@ -254,6 +255,8 @@ export function resolveCashEntrySites(
   maps: CashMasterLookupMaps,
   siteNameRaw: string,
 ): { siteId?: string; refSiteId?: string } {
+  if (isNonSitePlaceholderName(siteNameRaw)) return {}
+
   const siteName = siteNameRaw.trim()
   if (!siteName) return {}
 
@@ -508,8 +511,13 @@ export async function createSite(name: string, parentSiteId?: string | null) {
     }
   }
   const existing = await findSiteByName(trimmed, parentSiteId ?? null)
-  if (existing) return existing
-  return createMasterRow('sites', trimmed, parentSiteId ?? null)
+  if (existing) {
+    await invalidateLookupsCache()
+    return existing
+  }
+  const created = await createMasterRow('sites', trimmed, parentSiteId ?? null)
+  await invalidateLookupsCache()
+  return created
 }
 
 export async function createVendor(name: string) {
@@ -526,6 +534,11 @@ export async function createEmployee(name: string) {
   const trimmed = name.trim()
   if (!trimmed) throw new ConflictError('Employee name is required')
   const existing = await findMasterByName('employees', trimmed)
-  if (existing) return existing
-  return createMasterRow('employees', trimmed)
+  if (existing) {
+    await invalidateLookupsCache()
+    return existing
+  }
+  const created = await createMasterRow('employees', trimmed)
+  await invalidateLookupsCache()
+  return created
 }

@@ -11,7 +11,9 @@ import {
   parsePositiveAmount,
   parseSheet1Date,
 } from '../../src/services/bankEntryImport/sheet1Helpers.js'
-import type { ImportRawRow, UnresolvedVendorAlias } from '../../src/services/bankEntryImport/types.js'
+import type { ImportRawRow, UnresolvedVendorAlias, UnresolvedCategoryAlias, UnresolvedSubCategoryAlias, UnresolvedInvestorAlias } from '../../src/services/bankEntryImport/types.js'
+import { resolveExpenseCategoryIds, splitDetailsSubAliases } from '../../src/services/bankEntryImport/categoryResolve.js'
+import { applyPayment } from '../../src/services/investment/computeInvestment.js'
 
 function raw(excelRow: number, cells: Record<string, string>): ImportRawRow {
   return { excelRow, cells }
@@ -32,6 +34,7 @@ function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
     banksByName: new Map([
       ['hdfc-1', { id: 'bank-hdfc', name: 'HDFC-1', status: 'active' }],
       ['kotak-1', { id: 'bank-kotak', name: 'Kotak-1', status: 'active' }],
+      ['cash', { id: 'bank-cash', name: 'Cash', status: 'active' }],
     ]),
     aliasesByName: new Map([['legacy-kotak', 'bank-kotak']]),
     vendorMaps: emptyVendorMaps(),
@@ -39,6 +42,7 @@ function masters(partial?: Partial<MasterLookupMaps>): MasterLookupMaps {
     secondarySitesByName: new Map(),
     secondarySitesById: new Map(),
     activeLoans: [],
+    investorsByName: new Map(),
     ...partial,
   }
 }
@@ -212,6 +216,30 @@ describe('Sheet1 classify', () => {
     }
   })
 
+  it('treats dash as empty on the unused Income/Expense side', () => {
+    const incomeDash = classifySheet1Row(
+      raw(4, { ...baseCells, Income: '-', Expense: '1500' }),
+      masters(),
+      new Set(),
+    )
+    expect(incomeDash.kind).toBe('ok')
+    if (incomeDash.kind === 'ok' && incomeDash.value.kind === 'bank') {
+      expect(incomeDash.value.operation).toBe('expense')
+      expect(incomeDash.value.amount).toBe(1500)
+    }
+
+    const expenseDash = classifySheet1Row(
+      raw(5, { ...baseCells, 'Sr.No': '2', Income: '900', Expense: '-' }),
+      masters(),
+      new Set(),
+    )
+    expect(expenseDash.kind).toBe('ok')
+    if (expenseDash.kind === 'ok' && expenseDash.value.kind === 'bank') {
+      expect(expenseDash.value.operation).toBe('income')
+      expect(expenseDash.value.amount).toBe(900)
+    }
+  })
+
   it('fails when both Income and Expense filled with non-zero', () => {
     const outcome = classifySheet1Row(
       raw(4, { ...baseCells, Income: '10', Expense: '20' }),
@@ -296,8 +324,247 @@ describe('Sheet1 classify', () => {
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
       expect(outcome.value.categoryId).toBe('cat-1')
-      expect(outcome.value.subCategoryId).toBe('sub-1')
+      expect(outcome.value.subCategoryIds).toEqual(['sub-1'])
     }
+  })
+
+  it('splits comma-separated Details-T into multiple sub categories', () => {
+    const maps = masters({
+      categoriesByName: new Map([['materials', { id: 'cat-1', name: 'Materials' }]]),
+      subCategoriesByKey: new Map([
+        ['cat-1::repairing', { id: 'sub-r', categoryId: 'cat-1', name: 'Repairing' }],
+        ['cat-1::jointing', { id: 'sub-j', categoryId: 'cat-1', name: 'Jointing' }],
+      ]),
+    })
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Particular: 'Materials',
+        'Details-T': 'Repairing, Jointing',
+      }),
+      maps,
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.categoryId).toBe('cat-1')
+      expect(outcome.value.subCategoryIds).toEqual(['sub-r', 'sub-j'])
+    }
+  })
+
+  it('collects each comma-separated Details-T token as unresolved', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategories = new Map<string, UnresolvedSubCategoryAlias>()
+    const maps = masters({
+      categoriesByName: new Map([['materials', { id: 'cat-1', name: 'Materials' }]]),
+    })
+    classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Particular: 'Materials',
+        'Details-T': 'Repairing, Jointing',
+      }),
+      maps,
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+    )
+    expect(unresolvedSubCategories.has('materials::repairing')).toBe(true)
+    expect(unresolvedSubCategories.has('materials::jointing')).toBe(true)
+  })
+
+  it('allows blank Details-T with category-only expense', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategories = new Map<string, UnresolvedSubCategoryAlias>()
+    const maps = masters({
+      categoriesByName: new Map([['materials', { id: 'cat-1', name: 'Materials' }]]),
+    })
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Particular: 'Materials',
+        'Details-T': '-',
+      }),
+      maps,
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.categoryId).toBe('cat-1')
+      expect(outcome.value.subCategoryIds).toBeUndefined()
+    }
+    expect(unresolvedSubCategories.size).toBe(0)
+  })
+
+  it('collects unresolved expense category and sub category for mapping pause', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategories = new Map<string, UnresolvedSubCategoryAlias>()
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Particular: 'Office Expense',
+        'Details-T': 'Electricity',
+      }),
+      masters(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.categoryId).toBeUndefined()
+      expect(outcome.value.subCategoryIds).toBeUndefined()
+    }
+    expect(unresolvedCategories.has('office expense')).toBe(true)
+    expect(unresolvedSubCategories.has('office expense::electricity')).toBe(true)
+  })
+
+  it('deduplicates repeated missing category values across rows', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategories = new Map<string, UnresolvedSubCategoryAlias>()
+    const cells = {
+      ...baseCells,
+      Particular: 'Office Expense',
+      'Details-T': 'Electricity',
+    }
+    classifySheet1Row(
+      raw(4, cells),
+      masters(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+    )
+    classifySheet1Row(
+      raw(5, { ...cells, 'Sr.No': '2', Expense: '5000' }),
+      masters(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+    )
+    expect(unresolvedCategories.get('office expense')?.rowCount).toBe(2)
+  })
+
+  it('applies stored category aliases when classifying expense rows', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategories = new Map<string, UnresolvedSubCategoryAlias>()
+    const maps = masters({
+      categoriesByName: new Map(),
+      subCategoriesByKey: new Map([
+        ['cat-2::electricity', { id: 'sub-2', categoryId: 'cat-2', name: 'Electricity' }],
+      ]),
+    })
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Particular: 'Office Expense',
+        'Details-T': 'Electricity',
+      }),
+      maps,
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+      { 'office expense': 'cat-2' },
+      {},
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.categoryId).toBe('cat-2')
+      expect(outcome.value.subCategoryIds).toEqual(['sub-2'])
+    }
+    expect(unresolvedCategories.size).toBe(0)
+    expect(unresolvedSubCategories.size).toBe(0)
+  })
+
+  it('does not require category mapping for income rows', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategories = new Map<string, UnresolvedSubCategoryAlias>()
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Income: '1500',
+        Expense: '',
+        Particular: 'Office Expense',
+        'Details-T': 'Electricity',
+      }),
+      masters(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      unresolvedSubCategories,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'bank') {
+      expect(outcome.value.operation).toBe('income')
+    }
+    expect(unresolvedCategories.size).toBe(0)
+    expect(unresolvedSubCategories.size).toBe(0)
+  })
+
+  it('resolveExpenseCategoryIds respects sub category alias pair', () => {
+    const resolved = resolveExpenseCategoryIds(
+      'Office Expense',
+      'Electricity',
+      {
+        categoriesByName: new Map(),
+        subCategoriesByKey: new Map(),
+      },
+      {},
+      {
+        'office expense::electricity': { categoryId: 'cat-9', subCategoryId: 'sub-9' },
+      },
+    )
+    expect(resolved.categoryId).toBe('cat-9')
+    expect(resolved.subCategoryIds).toEqual(['sub-9'])
+    expect(resolved.unresolvedDetailAliases).toEqual([])
+  })
+
+  it('splitDetailsSubAliases trims, drops blanks/dashes, and dedupes', () => {
+    expect(splitDetailsSubAliases('Repairing, Jointing')).toEqual(['Repairing', 'Jointing'])
+    expect(splitDetailsSubAliases(' Repairing ,  , Jointing , - ')).toEqual(['Repairing', 'Jointing'])
+    expect(splitDetailsSubAliases('Repairing, repairing, Jointing')).toEqual(['Repairing', 'Jointing'])
+    expect(splitDetailsSubAliases('-')).toEqual([])
+    expect(splitDetailsSubAliases('')).toEqual([])
+  })
+
+  it('resolveExpenseCategoryIds resolves multiple comma-separated Details-T values', () => {
+    const resolved = resolveExpenseCategoryIds(
+      'Materials',
+      'Repairing, Jointing',
+      {
+        categoriesByName: new Map([['materials', { id: 'cat-1', name: 'Materials' }]]),
+        subCategoriesByKey: new Map([
+          ['cat-1::repairing', { id: 'sub-r', categoryId: 'cat-1', name: 'Repairing' }],
+          ['cat-1::jointing', { id: 'sub-j', categoryId: 'cat-1', name: 'Jointing' }],
+        ]),
+      },
+      {},
+      {},
+    )
+    expect(resolved.categoryId).toBe('cat-1')
+    expect(resolved.subCategoryIds).toEqual(['sub-r', 'sub-j'])
+    expect(resolved.unresolvedDetailAliases).toEqual([])
   })
 
   it('pauses unmatched Party Name by collecting unresolved vendors', () => {
@@ -439,6 +706,217 @@ describe('Sheet1 classify', () => {
     const outcome = classifySheet1Row(raw(4, { ...baseCells, Type: '' }), masters(), new Set())
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('bank')
+  })
+
+  it('routes Type=Investment income to investment deposit (Site Name ignored)', () => {
+    const unresolvedInvestors = new Map<string, UnresolvedInvestorAlias>()
+    const unresolvedBanks = new Map()
+    const outcome = classifySheet1Row(
+      raw(3, {
+        ...baseCells,
+        Type: 'Investment',
+        'Site Name': '-',
+        Income: '100',
+        Expense: '-',
+        'Party Name': 'kanubhai (Partner) pasethi avel',
+        'Bank Type': 'Cash',
+      }),
+      masters(),
+      new Set(),
+      unresolvedBanks,
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      {},
+      {},
+      unresolvedInvestors,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'investment') {
+      expect(outcome.value.operation).toBe('income')
+      expect(outcome.value.amount).toBe(100)
+      expect(outcome.value.isUpad).toBe(false)
+    }
+    expect(unresolvedBanks.size).toBe(0)
+    expect(unresolvedInvestors.has('kanubhai (partner) pasethi avel')).toBe(true)
+  })
+
+  it('reuses investor alias map without pausing', () => {
+    const unresolvedInvestors = new Map<string, UnresolvedInvestorAlias>()
+    const outcome = classifySheet1Row(
+      raw(4, {
+        ...baseCells,
+        Type: 'Investment',
+        'Site Name': '',
+        Income: '120',
+        Expense: '',
+        'Party Name': 'kanubhai second alias',
+        'Bank Type': '',
+      }),
+      masters(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      {},
+      {},
+      unresolvedInvestors,
+      { 'kanubhai second alias': 'inv-1' },
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'investment') {
+      expect(outcome.value.investorId).toBe('inv-1')
+    }
+    expect(unresolvedInvestors.size).toBe(0)
+  })
+
+  it('routes Type=Upad expense to investment payout', () => {
+    const unresolvedInvestors = new Map<string, UnresolvedInvestorAlias>()
+    const outcome = classifySheet1Row(
+      raw(10, {
+        ...baseCells,
+        Type: 'Upad',
+        'Site Name': '-',
+        Income: '-',
+        Expense: '5',
+        'Party Name': 'kanubhai',
+        'Bank Type': 'Cash',
+      }),
+      masters({
+        investorsByName: new Map([['kanubhai', { id: 'inv-1', name: 'Kanubhai' }]]),
+      }),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      {},
+      {},
+      unresolvedInvestors,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'investment') {
+      expect(outcome.value.isUpad).toBe(true)
+      expect(outcome.value.operation).toBe('expense')
+      expect(outcome.value.investorId).toBe('inv-1')
+    }
+    expect(unresolvedInvestors.size).toBe(0)
+  })
+
+  it('fails UPAD when Income is filled', () => {
+    const outcome = classifySheet1Row(
+      raw(10, {
+        ...baseCells,
+        Type: 'Upad',
+        Income: '5',
+        Expense: '',
+        'Party Name': 'kanubhai',
+      }),
+      masters(),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      new Map(),
+      {},
+      {},
+      new Map(),
+    )
+    expect(outcome.kind).toBe('fail')
+  })
+
+  it('routes Type=Investment with any Site Name (e.g. HTC) to investment', () => {
+    const unresolvedInvestors = new Map<string, UnresolvedInvestorAlias>()
+    const unresolvedVendors = new Map<string, UnresolvedVendorAlias>()
+    const unresolvedBanks = new Map()
+    const outcome = classifySheet1Row(
+      raw(14, {
+        ...baseCells,
+        Type: 'Investment',
+        'Site Name': 'HTC',
+        Income: '',
+        Expense: '100',
+        'Party Name': 'Some Investor',
+        'Bank Type': 'HDFC-1',
+      }),
+      masters(),
+      new Set(),
+      unresolvedBanks,
+      unresolvedVendors,
+      new Map(),
+      new Map(),
+      new Map(),
+      {},
+      {},
+      unresolvedInvestors,
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok' && outcome.value.kind === 'investment') {
+      expect(outcome.value.operation).toBe('expense')
+      expect(outcome.value.amount).toBe(100)
+    }
+    expect(unresolvedBanks.size).toBe(0)
+    expect(unresolvedVendors.size).toBe(0)
+    expect(unresolvedInvestors.has('some investor')).toBe(true)
+  })
+
+  it('does not require category mapping for investment rows', () => {
+    const unresolvedCategories = new Map<string, UnresolvedCategoryAlias>()
+    const outcome = classifySheet1Row(
+      raw(13, {
+        ...baseCells,
+        Type: 'Investment',
+        'Site Name': 'HTC',
+        Income: '',
+        Expense: '75',
+        Particular: 'Office Expense',
+        'Details-T': 'Electricity',
+        'Party Name': 'Investor A',
+        'Bank Type': 'Cash',
+      }),
+      masters({
+        investorsByName: new Map([['investor a', { id: 'inv-a', name: 'Investor A' }]]),
+      }),
+      new Set(),
+      new Map(),
+      new Map(),
+      new Map(),
+      unresolvedCategories,
+      new Map(),
+      {},
+      {},
+      new Map(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('investment')
+    expect(unresolvedCategories.size).toBe(0)
+  })
+})
+
+describe('applyPayment import UPAD vs manual profit', () => {
+  it('allows negative remaining when investmentAmount is zero', () => {
+    const result = applyPayment(
+      { investmentAmount: 0, givenAmount: 0, pendingAmount: 0, profitAmount: 0 },
+      5,
+    )
+    expect(result.givenAmount).toBe(5)
+    expect(result.pendingAmount).toBe(-5)
+    expect(result.profitAmount).toBe(0)
+  })
+
+  it('still treats overflow as profit when investmentAmount is positive', () => {
+    const result = applyPayment(
+      { investmentAmount: 100, givenAmount: 90, pendingAmount: 10, profitAmount: 0 },
+      25,
+    )
+    expect(result.givenAmount).toBe(100)
+    expect(result.pendingAmount).toBe(0)
+    expect(result.profitAmount).toBe(15)
   })
 })
 

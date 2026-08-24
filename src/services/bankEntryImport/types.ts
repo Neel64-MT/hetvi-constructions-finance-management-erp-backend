@@ -28,12 +28,16 @@ export const SHEET1_HEADERS = [
  *  TRF       → bank↔cash transfer (not a BankEntry, excluded from P&L)
  *  Loan      → Loan register (create loan or add repayment; linked bank entry)
  *  Site      → normal BankEntry; Excel Site Name → BankEntry.siteId
+ *  Investment → Investment module + Cash (no BankEntry; Site Name ignored for now)
+ *  Upad      → Investment payout + Cash (no BankEntry)
  *  anything else (Investor, Entry, blank) → normal BankEntry without site assignment
  */
 export const BANK_IMPORT_TYPE_SECONDARY = 'secondary'
 export const BANK_IMPORT_TYPE_TRF = 'trf'
 export const BANK_IMPORT_TYPE_LOAN = 'loan'
 export const BANK_IMPORT_TYPE_SITE = 'site'
+export const BANK_IMPORT_TYPE_INVESTMENT = 'investment'
+export const BANK_IMPORT_TYPE_UPAD = 'upad'
 
 export type Sheet1Header = (typeof SHEET1_HEADERS)[number]
 
@@ -52,7 +56,10 @@ export const SHEET1_MAPPING_WARNINGS = [
   'Type=Secondary rows are routed to Bill Register with commission left blank for the user to enter',
   'Type=TRF rows are created as bank↔cash transfers (excluded from P&L)',
   'Type=Loan rows create or update loans in Loan register with a linked bank entry',
+  'Type=Investment rows create Investment + Cash (not Bank Register; Site Name ignored for now)',
+  'Type=Upad rows deduct Investment remaining and create a Cash expense',
   'Type=Site rows assign BankEntry.siteId from Site Name (Site / Secondary Site master)',
+  'Expense rows: Particular → Expense Category; Details-T → Expense Sub Category(ies); comma = multiple (blank/- skips both)',
   'Rows whose Party Name matches an active loan may be posted as loan repayments (any Type)',
 ] as const
 
@@ -110,7 +117,7 @@ export type ValidatedBankRow = {
   /** Main site resolved from Excel Site Name */
   siteId?: string
   categoryId?: string
-  subCategoryId?: string
+  subCategoryIds?: string[]
   reference?: string
   notes?: string
   capexOpex: 'capex' | 'opex' | 'other'
@@ -177,7 +184,31 @@ export type ValidatedLoanRow = {
   raw: Record<string, string>
 }
 
-export type ValidatedImportRow = ValidatedBankRow | ValidatedSecondaryRow | ValidatedTrfRow | ValidatedLoanRow
+/** Investment capital (deposit) or return/UPAD (payout) — Cash only, no BankEntry. */
+export type ValidatedInvestmentImportRow = {
+  kind: 'investment'
+  excelRow: number
+  srNo: string
+  date: string
+  title: string
+  /** income = capital in; expense = return or UPAD payout */
+  operation: 'income' | 'expense'
+  amount: number
+  investorId?: string
+  partyAlias: string
+  /** True when Excel Type is Upad (payout remarks). */
+  isUpad: boolean
+  reference?: string
+  notes?: string
+  raw: Record<string, string>
+}
+
+export type ValidatedImportRow =
+  | ValidatedBankRow
+  | ValidatedSecondaryRow
+  | ValidatedTrfRow
+  | ValidatedLoanRow
+  | ValidatedInvestmentImportRow
 
 export type UnresolvedBankAlias = {
   alias: string
@@ -191,8 +222,36 @@ export type UnresolvedVendorAlias = {
   sampleRows: number[]
 }
 
+export type UnresolvedInvestorAlias = UnresolvedVendorAlias
+
 export type UnresolvedSecondarySiteAlias = {
   alias: string
   rowCount: number
   sampleRows: number[]
 }
+
+/** Unique Excel Particular value needing Expense Category mapping. */
+export type UnresolvedCategoryAlias = {
+  alias: string
+  rowCount: number
+  sampleRows: number[]
+}
+
+/** Unique Excel Particular + Details-T pair needing Expense Sub Category mapping. */
+export type UnresolvedSubCategoryAlias = {
+  particularAlias: string
+  alias: string
+  /** Set when Particular already matched an existing Category by name. */
+  categoryId?: string
+  rowCount: number
+  sampleRows: number[]
+}
+
+/** Stored on job.mapping — resolved Excel Particular → categoryId. */
+export type CategoryAliasMap = Record<string, string>
+
+/** Stored on job.mapping — resolved Excel Particular::Details-T → ids. */
+export type SubCategoryAliasMap = Record<
+  string,
+  { categoryId: string; subCategoryId: string }
+>

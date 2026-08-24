@@ -5,7 +5,7 @@ import { logger } from '../../config/logger.js'
 import { prisma } from '../../database/prisma.client.js'
 import { importJobRepository } from '../../repositories/importJob.repository.js'
 import { storedFileRepository } from '../../repositories/storedFile.repository.js'
-import { parseDateOnly, round2, signedAmount } from '../../shared/finance/money.js'
+import { parseDateOnly, round2, signedAmount, decimalToNumber } from '../../shared/finance/money.js'
 import { billStatusFor, computeBill } from '../bill/computeBill.js'
 import { bankEntryService } from '../bankEntry.service.js'
 import { bankEntryRepository } from '../../repositories/bankEntry.repository.js'
@@ -41,12 +41,23 @@ import {
   type UnresolvedBankAlias,
   type UnresolvedVendorAlias,
   type UnresolvedSecondarySiteAlias,
+  type UnresolvedCategoryAlias,
+  type UnresolvedSubCategoryAlias,
+  type UnresolvedInvestorAlias,
   type ValidatedImportRow,
   type ValidatedBankRow,
   type ValidatedLoanRow,
+  type ValidatedInvestmentImportRow,
   type ValidatedSecondaryRow,
   type ValidatedTrfRow,
 } from './types.js'
+import {
+  parseCategoryAliasMap,
+  parseSubCategoryAliasMap,
+} from './categoryResolve.js'
+import { parseInvestorAliasMap } from './investorResolve.js'
+import { processInvestmentImportRow } from './investmentImport.js'
+import { investmentService } from '../investment.service.js'
 import {
   loadVendorLookupMaps,
   parseVendorAliasMap,
@@ -68,7 +79,17 @@ function buildJobMapping(headers: string[]) {
 let workerRegistered = false
 
 async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise<MasterLookupMaps> {
-  const [categories, subCategories, bankMaps, vendorMaps, sites, siteAliases, secondarySites, activeLoans] =
+  const [
+    categories,
+    subCategories,
+    bankMaps,
+    vendorMaps,
+    sites,
+    siteAliases,
+    secondarySites,
+    activeLoans,
+    investors,
+  ] =
     await Promise.all([
     prisma.category.findMany({
       where: { deletedAt: null },
@@ -99,6 +120,10 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
         agencyId: true,
       },
       orderBy: [{ loanDate: 'desc' }, { createdAt: 'desc' }],
+    }),
+    prisma.investor.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: { id: true, name: true },
     }),
   ])
 
@@ -153,6 +178,9 @@ async function loadMasters(vendorAliasMap: Record<string, string> = {}): Promise
       vendorId: l.vendorId,
       agencyId: l.agencyId,
     })),
+    investorsByName: new Map(
+      investors.map((i) => [i.name.trim().toLowerCase(), { id: i.id, name: i.name }]),
+    ),
   }
 }
 
@@ -179,6 +207,7 @@ async function notifyComplete(jobId: string): Promise<void> {
   if (!job?.createdById) return
   if (job.status === 'needs_bank_mapping') return
   if (job.status === 'needs_master_mapping') return
+  if (job.status === 'needs_category_mapping') return
   const dto = mapImportJobDto(job)
   try {
     await notificationService.enqueue({
@@ -246,13 +275,63 @@ async function rollbackJobEntries(jobId: string): Promise<void> {
   })
   const bankIds = [...new Set(entries.map((e) => e.bankId))]
 
+  const cashEntries = await prisma.cashEntry.findMany({
+    where: { id: { in: entryIds }, deletedAt: null, source: 'investment' },
+    select: { id: true, amount: true, entryType: true, investmentId: true },
+  })
+
   await prisma.$transaction(async (tx) => {
     for (const bankId of bankIds) await lockBankRow(tx, bankId)
-    await tx.bankEntry.updateMany({
-      where: { id: { in: entryIds } },
-      data: { deletedAt: new Date() },
-    })
-    for (const bankId of bankIds) await recalculateBankSnapshots(tx, bankId)
+    if (cashEntries.length) await lockCashSettings(tx)
+
+    if (entries.length) {
+      await tx.bankEntry.updateMany({
+        where: { id: { in: entryIds } },
+        data: { deletedAt: new Date() },
+      })
+      for (const bankId of bankIds) await recalculateBankSnapshots(tx, bankId)
+    }
+
+    if (cashEntries.length) {
+      const now = new Date()
+      const cashIds = cashEntries.map((c) => c.id)
+      await tx.investmentTransaction.updateMany({
+        where: { linkedCashEntryId: { in: cashIds }, deletedAt: null },
+        data: { deletedAt: now },
+      })
+      await tx.cashEntry.updateMany({
+        where: { id: { in: cashIds } },
+        data: { deletedAt: now },
+      })
+
+      const depositByInvestment = new Map<string, number>()
+      for (const cash of cashEntries) {
+        if (cash.entryType !== 'credit' || !cash.investmentId) continue
+        const add = decimalToNumber(cash.amount)
+        depositByInvestment.set(
+          cash.investmentId,
+          round2((depositByInvestment.get(cash.investmentId) ?? 0) + add),
+        )
+      }
+      for (const [investmentId, depositSum] of depositByInvestment) {
+        const inv = await tx.investment.findFirst({ where: { id: investmentId, deletedAt: null } })
+        if (!inv) continue
+        const nextAmount = round2(Math.max(0, decimalToNumber(inv.investmentAmount) - depositSum))
+        await tx.investment.update({
+          where: { id: investmentId },
+          data: { investmentAmount: nextAmount },
+        })
+      }
+      const investmentIds = [
+        ...new Set(
+          cashEntries.map((c) => c.investmentId).filter((id): id is string => Boolean(id)),
+        ),
+      ]
+      for (const investmentId of investmentIds) {
+        await investmentService.recomputeFold(investmentId, tx)
+      }
+      await recalculateCashSnapshots(tx)
+    }
   })
   await prisma.importJobRow.deleteMany({ where: { jobId } })
 }
@@ -517,7 +596,9 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
   if (existing.status === 'cancelled') return
   if (['completed', 'partial', 'failed'].includes(existing.status)) return
   if (
-    (existing.status === 'needs_bank_mapping' || existing.status === 'needs_master_mapping') &&
+    (existing.status === 'needs_bank_mapping' ||
+      existing.status === 'needs_master_mapping' ||
+      existing.status === 'needs_category_mapping') &&
     !job.payload.resume
   ) {
     logger.info({ jobId }, 'Waiting for mapping — skip')
@@ -567,6 +648,9 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     const storedMapping = (existing.mapping ?? {}) as Record<string, unknown>
     const storedVendorAliases = parseStoredVendorAliases(storedMapping)
     const storedSecondaryAliases = parseSecondarySiteAliasMap(storedMapping)
+    const storedCategoryAliases = parseCategoryAliasMap(storedMapping)
+    const storedSubCategoryAliases = parseSubCategoryAliasMap(storedMapping)
+    const storedInvestorAliases = parseInvestorAliasMap(storedMapping)
 
     const masters = await loadMasters(storedVendorAliases)
     applySecondarySiteAliases(masters, storedSecondaryAliases)
@@ -575,6 +659,9 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     const unresolvedBankMap = new Map<string, UnresolvedBankAlias>()
     const unresolvedVendorMap = new Map<string, UnresolvedVendorAlias>()
     const unresolvedSecondaryMap = new Map<string, UnresolvedSecondarySiteAlias>()
+    const unresolvedCategoryMap = new Map<string, UnresolvedCategoryAlias>()
+    const unresolvedSubCategoryMap = new Map<string, UnresolvedSubCategoryAlias>()
+    const unresolvedInvestorMap = new Map<string, UnresolvedInvestorAlias>()
 
     let successCount = 0
     let failedCount = 0
@@ -603,6 +690,12 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
         unresolvedBankMap,
         unresolvedVendorMap,
         unresolvedSecondaryMap,
+        unresolvedCategoryMap,
+        unresolvedSubCategoryMap,
+        storedCategoryAliases,
+        storedSubCategoryAliases,
+        unresolvedInvestorMap,
+        storedInvestorAliases,
       )
       if (outcome.kind === 'ignore') {
         // Opening balance / summary rows — advance progress only; omit from skip counts and import log
@@ -664,8 +757,12 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           ...buildJobMapping(headers),
           vendorAliases: storedVendorAliases,
           secondarySiteAliases: storedSecondaryAliases,
+          categoryAliases: storedCategoryAliases,
+          subCategoryAliases: storedSubCategoryAliases,
+          investorAliases: storedInvestorAliases,
           unresolvedVendors,
           unresolvedSecondarySites: [...unresolvedSecondaryMap.values()],
+          unresolvedInvestors: [...unresolvedInvestorMap.values()],
         } as unknown as Prisma.InputJsonValue,
         unresolvedBanks: unresolved as unknown as Prisma.InputJsonValue,
         totalRows: rawRows.length,
@@ -682,21 +779,31 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       return
     }
 
-    // --- Phase 2: Pause for vendor / secondary-site mapping ---
-    if (unresolvedVendorMap.size > 0 || unresolvedSecondaryMap.size > 0) {
+    // --- Phase 2: Pause for vendor / secondary-site / investor mapping ---
+    if (
+      unresolvedVendorMap.size > 0 ||
+      unresolvedSecondaryMap.size > 0 ||
+      unresolvedInvestorMap.size > 0
+    ) {
       const unresolvedVendors = [...unresolvedVendorMap.values()]
       const unresolvedSecondarySites = [...unresolvedSecondaryMap.values()]
+      const unresolvedInvestors = [...unresolvedInvestorMap.values()]
       const parts: string[] = []
       if (unresolvedVendors.length) parts.push(`${unresolvedVendors.length} Party Name(s)`)
       if (unresolvedSecondarySites.length) parts.push(`${unresolvedSecondarySites.length} secondary site(s)`)
+      if (unresolvedInvestors.length) parts.push(`${unresolvedInvestors.length} Investor Party Name(s)`)
       await importJobRepository.update(jobId, {
         status: 'needs_master_mapping',
         mapping: {
           ...buildJobMapping(headers),
           vendorAliases: storedVendorAliases,
           secondarySiteAliases: storedSecondaryAliases,
+          categoryAliases: storedCategoryAliases,
+          subCategoryAliases: storedSubCategoryAliases,
+          investorAliases: storedInvestorAliases,
           unresolvedVendors,
           unresolvedSecondarySites,
+          unresolvedInvestors,
         } as unknown as Prisma.InputJsonValue,
         unresolvedBanks: [] as unknown as Prisma.InputJsonValue,
         totalRows: rawRows.length,
@@ -708,7 +815,56 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
         lastError: `${parts.join(' and ')} need mapping`,
         completedAt: null,
       })
-      logger.info({ jobId, unresolvedVendors: unresolvedVendors.length, unresolvedSecondarySites: unresolvedSecondarySites.length }, 'Import paused for master mapping')
+      logger.info(
+        {
+          jobId,
+          unresolvedVendors: unresolvedVendors.length,
+          unresolvedSecondarySites: unresolvedSecondarySites.length,
+          unresolvedInvestors: unresolvedInvestors.length,
+        },
+        'Import paused for master mapping',
+      )
+      await notifyComplete(jobId)
+      return
+    }
+
+    // --- Phase 3: Pause for expense category / sub-category mapping ---
+    if (unresolvedCategoryMap.size > 0 || unresolvedSubCategoryMap.size > 0) {
+      const unresolvedCategories = [...unresolvedCategoryMap.values()]
+      const unresolvedSubCategories = [...unresolvedSubCategoryMap.values()]
+      const parts: string[] = []
+      if (unresolvedCategories.length) parts.push(`${unresolvedCategories.length} Expense Category value(s)`)
+      if (unresolvedSubCategories.length) parts.push(`${unresolvedSubCategories.length} Expense Sub Category value(s)`)
+      await importJobRepository.update(jobId, {
+        status: 'needs_category_mapping',
+        mapping: {
+          ...buildJobMapping(headers),
+          vendorAliases: storedVendorAliases,
+          secondarySiteAliases: storedSecondaryAliases,
+          categoryAliases: storedCategoryAliases,
+          subCategoryAliases: storedSubCategoryAliases,
+          investorAliases: storedInvestorAliases,
+          unresolvedCategories,
+          unresolvedSubCategories,
+        } as unknown as Prisma.InputJsonValue,
+        unresolvedBanks: [] as unknown as Prisma.InputJsonValue,
+        totalRows: rawRows.length,
+        processedRows,
+        successCount,
+        failedCount,
+        skippedCount,
+        percent: computePercent(processedRows, rawRows.length),
+        lastError: `${parts.join(' and ')} need mapping`,
+        completedAt: null,
+      })
+      logger.info(
+        {
+          jobId,
+          unresolvedCategories: unresolvedCategories.length,
+          unresolvedSubCategories: unresolvedSubCategories.length,
+        },
+        'Import paused for category mapping',
+      )
       await notifyComplete(jobId)
       return
     }
@@ -718,12 +874,84 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     const secondaryRows: ValidatedSecondaryRow[] = []
     const trfRows: ValidatedTrfRow[] = []
     const loanRows: ValidatedLoanRow[] = []
+    const investmentRows: ValidatedInvestmentImportRow[] = []
 
     for (const item of pendingOk) {
       if (item.kind === 'bank') bankRows.push(item)
       else if (item.kind === 'secondary') secondaryRows.push(item)
       else if (item.kind === 'trf') trfRows.push(item)
       else if (item.kind === 'loan') loanRows.push(item)
+      else if (item.kind === 'investment') investmentRows.push(item)
+    }
+
+    investmentRows.sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1
+      return a.excelRow - b.excelRow
+    })
+
+    // --- Process Investment / UPAD → Investment module + Cash (no BankEntry) ---
+    for (const item of investmentRows) {
+      if (await isCancelled(jobId)) {
+        await rollbackJobEntries(jobId)
+        await importJobRepository.update(jobId, { status: 'cancelled', completedAt: new Date(), lastError: 'Cancelled by user' })
+        return
+      }
+
+      try {
+        const result = await processInvestmentImportRow(item, existing.createdById ?? null)
+        if (result.skipped) {
+          skippedCount += 1
+          processedRows += 1
+          logFailed.push({
+            excelRow: item.excelRow,
+            srNo: item.srNo,
+            status: 'skipped',
+            reason: 'Duplicate already exists in database',
+          })
+          await importJobRepository.createRows([
+            {
+              jobId,
+              excelRow: item.excelRow,
+              status: 'skipped',
+              reason: 'Duplicate already exists in database',
+              raw: item.raw,
+            },
+          ])
+          continue
+        }
+        successCount += 1
+        processedRows += 1
+        logSuccess.push({
+          excelRow: item.excelRow,
+          srNo: item.srNo,
+          date: item.date,
+          party: item.title,
+          amount: item.amount,
+          operation: item.operation,
+          bankType: 'Cash',
+          entryId: result.cashEntryId,
+        })
+        await importJobRepository.createRows([
+          {
+            jobId,
+            excelRow: item.excelRow,
+            status: 'success',
+            raw: item.raw,
+            createdEntryId: result.cashEntryId,
+          },
+        ])
+      } catch (err) {
+        failedCount += 1
+        processedRows += 1
+        const message = userFacingErrorMessage(
+          err,
+          'This Investment/UPAD row could not be imported. Please review Party Name and remaining investment, then try again.',
+        )
+        logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'failed', reason: message })
+        await importJobRepository.createRows([
+          { jobId, excelRow: item.excelRow, status: 'failed', reason: message, raw: item.raw },
+        ])
+      }
     }
 
     // --- Process Loan → Loan register + linked bank entry ---
@@ -1004,7 +1232,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
                   districtId,
                   siteId: item.siteId,
                   categoryId: item.categoryId,
-                  subCategoryId: item.subCategoryId,
+                  subCategoryIds: item.subCategoryIds,
                   reference: item.reference,
                   notes: item.notes,
                   capexOpex: item.capexOpex,

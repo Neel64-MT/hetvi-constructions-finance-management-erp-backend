@@ -57,6 +57,7 @@ export function currentReturnOf(givenAmount: number, profitAmount: number): numb
 }
 
 export function investmentStatusFor(pending: number, profit: number): InvestmentStatusValue {
+  if (pending < -0.0001) return 'active'
   if (pending <= 0.0001 && profit > 0.0001) return 'profit_running'
   if (pending <= 0.0001) return 'completed'
   return 'active'
@@ -81,6 +82,11 @@ export function applyPayment(state: InvestmentMoneyState, payment: number): Paym
   if (amount <= pending + 0.0001) {
     given = round2(given + amount)
     pending = pendingAmountOf(investmentAmount, given)
+  } else if (investmentAmount <= 0.0001) {
+    // Import UPAD with no capital: remaining may go negative. Manual Record Payment
+    // on a normal (amount > 0) investment still treats overflow as profit below.
+    given = round2(given + amount)
+    pending = round2(investmentAmount - given)
   } else {
     const overflow = round2(amount - pending)
     given = investmentAmount

@@ -28,7 +28,7 @@ import {
   assertIdempotencyFree,
   assertManualSource,
   validateAgencyDistrict,
-  validateCategoryPair,
+  validateCategorySubCategories,
   categoryFieldsForFlow,
   validateSiteRefPair,
 } from './finance/financeValidation.service.js'
@@ -48,7 +48,9 @@ function buildCashWhere(query: ListCashEntriesQuery): Prisma.CashEntryWhereInput
   }
   return {
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
+    ...(query.subCategoryId
+      ? { entrySubCategories: { some: { subCategoryId: query.subCategoryId } } }
+      : {}),
     ...(query.entryClass ? { entryClass: query.entryClass } : {}),
     ...(query.flowType ? { flowType: query.flowType } : {}),
     ...(query.entryType ? { entryType: query.entryType } : {}),
@@ -82,7 +84,7 @@ export type ImportCashEntryInput = {
   title: string
   amount: number
   categoryId?: string
-  subCategoryId?: string
+  subCategoryIds?: string[]
   siteId?: string
   refSiteId?: string
   vendorId?: string
@@ -90,6 +92,25 @@ export type ImportCashEntryInput = {
   reference?: string
   notes?: string
   capexOpex?: 'capex' | 'opex' | 'other'
+}
+
+function nestedCashSubCategoriesCreate(subCategoryIds: string[]) {
+  const ids = [...new Set(subCategoryIds.filter(Boolean))]
+  if (!ids.length) return undefined
+  return { create: ids.map((subCategoryId) => ({ subCategory: { connect: { id: subCategoryId } } })) }
+}
+
+async function replaceCashEntrySubCategories(
+  tx: Prisma.TransactionClient,
+  cashEntryId: string,
+  subCategoryIds: string[],
+): Promise<void> {
+  await tx.cashEntrySubCategory.deleteMany({ where: { cashEntryId } })
+  const ids = [...new Set(subCategoryIds.filter(Boolean))]
+  if (!ids.length) return
+  await tx.cashEntrySubCategory.createMany({
+    data: ids.map((subCategoryId) => ({ cashEntryId, subCategoryId })),
+  })
 }
 
 export class CashEntryService {
@@ -107,7 +128,12 @@ export class CashEntryService {
   ) {
     const mapped = cashOperationToEntry(body.operation)
     const amount = round2(body.amount)
-    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryId)
+    const categories = categoryFieldsForFlow(
+      mapped.flowType,
+      body.categoryId,
+      body.subCategoryIds,
+    )
+    await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
     return cashEntryRepository.create(
       {
         date: parseDateOnly(body.date),
@@ -117,7 +143,7 @@ export class CashEntryService {
         entryClass: mapped.entryClass,
         flowType: mapped.flowType,
         category: categories.categoryId ? { connect: { id: categories.categoryId } } : undefined,
-        subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
+        entrySubCategories: nestedCashSubCategoriesCreate(categories.subCategoryIds),
         site: body.siteId ? { connect: { id: body.siteId } } : undefined,
         refSite: body.refSiteId ? { connect: { id: body.refSiteId } } : undefined,
         vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
@@ -180,8 +206,8 @@ export class CashEntryService {
     const mapped = cashOperationToEntry(body.operation)
     const entryType =
       body.operation === 'adjustment' ? body.entryType! : mapped.entryType
-    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryId)
-    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
+    const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryIds)
+    await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
     await validateSiteRefPair(body.siteId, body.refSiteId)
     const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
     const amount = round2(body.amount)
@@ -203,7 +229,7 @@ export class CashEntryService {
           entryClass: mapped.entryClass,
           flowType: mapped.flowType,
           category: categories.categoryId ? { connect: { id: categories.categoryId } } : undefined,
-          subCategory: categories.subCategoryId ? { connect: { id: categories.subCategoryId } } : undefined,
+          entrySubCategories: nestedCashSubCategoriesCreate(categories.subCategoryIds),
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
           site: body.siteId ? { connect: { id: body.siteId } } : undefined,
@@ -251,12 +277,17 @@ export class CashEntryService {
       operation === 'adjustment'
         ? (body.entryType ?? current.entryType)
         : mapped.entryType
+    const existingSubs = await prisma.cashEntrySubCategory.findMany({
+      where: { cashEntryId: id },
+      select: { subCategoryId: true },
+    })
+    const existingSubIds = existingSubs.map((s) => s.subCategoryId)
     const categories = categoryFieldsForFlow(
       mapped.flowType,
       body.categoryId !== undefined ? body.categoryId : current.categoryId,
-      body.subCategoryId !== undefined ? body.subCategoryId : current.subCategoryId,
+      body.subCategoryIds !== undefined ? body.subCategoryIds ?? [] : existingSubIds,
     )
-    await validateCategoryPair(categories.categoryId, categories.subCategoryId)
+    await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
     await validateSiteRefPair(
       body.siteId !== undefined ? body.siteId : current.siteId,
       body.refSiteId !== undefined ? body.refSiteId : current.refSiteId,
@@ -279,6 +310,11 @@ export class CashEntryService {
         })
       }
     }
+
+    const shouldReplaceSubs =
+      mapped.flowType === 'income' ||
+      body.subCategoryIds !== undefined ||
+      body.categoryId === null
 
     const row = await prisma.$transaction(async (tx) => {
       await lockCashSettings(tx)
@@ -305,13 +341,6 @@ export class CashEntryService {
               : body.categoryId === null
                 ? { disconnect: true }
                 : undefined,
-          subCategory: categories.subCategoryId
-            ? { connect: { id: categories.subCategoryId } }
-            : mapped.flowType === 'income'
-              ? { disconnect: true }
-              : body.subCategoryId === null
-                ? { disconnect: true }
-                : undefined,
           agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
           district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
           site: body.siteId ? { connect: { id: body.siteId } } : body.siteId === null ? { disconnect: true } : undefined,
@@ -336,6 +365,9 @@ export class CashEntryService {
         },
         tx,
       )
+      if (shouldReplaceSubs) {
+        await replaceCashEntrySubCategories(tx, id, categories.subCategoryIds)
+      }
       await recalculateCashSnapshots(tx)
       return tx.cashEntry.findUniqueOrThrow({ where: { id }, include: cashEntryInclude })
     })

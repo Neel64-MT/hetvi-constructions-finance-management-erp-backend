@@ -26,7 +26,7 @@ export const createBankEntryBodySchema = z
     amount: amountSchema,
     bankId: z.string().uuid(),
     categoryId: z.string().uuid().optional(),
-    subCategoryId: z.string().uuid().optional(),
+    subCategoryIds: z.array(z.string().uuid()).max(50).optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
     vendorId: z.string().uuid().optional(),
@@ -44,6 +44,8 @@ export const updateBankEntryBodySchema = createBankEntryBodySchema
   .partial()
   .extend({
     operation: bankOperationSchema.optional(),
+    categoryId: z.string().uuid().nullable().optional(),
+    subCategoryIds: z.array(z.string().uuid()).max(50).nullable().optional(),
   })
   .strict()
 

@@ -39,7 +39,50 @@ export function parseSheet1Date(raw: string): string | null {
   return null
 }
 
+/** Blank or dash-only cells (Particular, Details-T, Site Name, etc.). */
+export function isBlankPlaceholderCell(raw: string): boolean {
+  const v = raw.trim()
+  return !v || v === '-' || v === '—' || v === '–'
+}
+
+/** Trim; treat dash placeholders as empty string. */
+export function normalizePlaceholderCell(raw: string): string {
+  return isBlankPlaceholderCell(raw) ? '' : raw.trim()
+}
+
+/**
+ * Excel Site Name values that are Type-column labels / placeholders, not real sites.
+ * Skip map-masters for these (e.g. Investment, Loan from Bank/Cash registers).
+ */
+export function isNonSitePlaceholderName(raw: string): boolean {
+  const v = normalizePlaceholderCell(raw).toLowerCase()
+  if (!v) return true
+  return (
+    v === 'investment' ||
+    v === 'loan' ||
+    v === 'upad' ||
+    v === 'upda' ||
+    v === 'trf' ||
+    v === 'secondary' ||
+    v === 'site' ||
+    v === 'investor'
+  )
+}
+
+/** Blank, zero, or dash placeholders mean "no amount" on Sheet1 Income/Expense columns. */
+export function isEmptyAmountCell(raw: string): boolean {
+  const v = raw.trim()
+  if (!v) return true
+  if (v === '-' || v === '—' || v === '–') return true
+  const cleaned = v.replace(/[₹,\s]/g, '').replace(/^\((.*)\)$/, '-$1')
+  if (!cleaned || cleaned === '-') return true
+  const n = Number(cleaned)
+  if (Number.isFinite(n) && n === 0) return true
+  return false
+}
+
 export function parsePositiveAmount(raw: string): number | null {
+  if (isEmptyAmountCell(raw)) return null
   const cleaned = raw.replace(/[₹,\s]/g, '').replace(/^\((.*)\)$/, '-$1')
   if (!cleaned) return null
   const n = Number(cleaned)
