@@ -134,7 +134,22 @@ export class AuthService {
   async refresh(rawRefreshToken: string, req: Request): Promise<AuthTokensResult> {
     const anyStored = await refreshTokenRepository.findByRawToken(rawRefreshToken)
 
+    // Concurrent refresh (React Strict Mode / multi-tab): the presented token was
+    // just rotated by a parallel request. Follow the replacement within a short
+    // grace window instead of treating it as token theft.
     if (anyStored?.revokedAt && anyStored.replacedByTokenId) {
+      const replacement = await refreshTokenRepository.findById(anyStored.replacedByTokenId)
+      const graceMs = 60_000
+      const freshEnough =
+        replacement != null &&
+        replacement.revokedAt == null &&
+        replacement.expiresAt > new Date() &&
+        Date.now() - replacement.createdAt.getTime() < graceMs
+
+      if (freshEnough && replacement) {
+        return this.rotateRefreshToken(replacement, req)
+      }
+
       await refreshTokenRepository.revokeAllForUser(anyStored.userId)
       await userRepository.bumpTokenVersion(anyStored.userId)
       await invalidateUserSession(anyStored.userId)
@@ -149,6 +164,13 @@ export class AuthService {
       throw new AuthenticationError('Invalid refresh token')
     }
 
+    return this.rotateRefreshToken(stored, req)
+  }
+
+  private async rotateRefreshToken(
+    stored: NonNullable<Awaited<ReturnType<typeof refreshTokenRepository.findByRawToken>>>,
+    req: Request,
+  ): Promise<AuthTokensResult> {
     const rememberMe = stored.rememberMe
     const expiresAt = addDurationMs(this.refreshExpiresIn(rememberMe))
     const newRaw = generateOpaqueToken()
