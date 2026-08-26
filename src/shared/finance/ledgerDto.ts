@@ -93,6 +93,8 @@ export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
     vendorName: row.vendor?.name,
     siteId: row.siteId ?? undefined,
     siteName: row.site?.name,
+    refSiteId: row.refSiteId ?? undefined,
+    refSiteName: row.refSite?.name,
     reference: row.reference ?? undefined,
     notes: row.notes ?? undefined,
     capexOpex: row.capexOpex ?? undefined,

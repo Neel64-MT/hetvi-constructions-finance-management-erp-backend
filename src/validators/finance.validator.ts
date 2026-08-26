@@ -40,6 +40,8 @@ export function financeListQuerySchema(sortFields: [string, ...string[]]) {
     districtId: z.string().uuid().optional(),
     bankId: z.string().uuid().optional(),
     siteId: z.string().uuid().optional(),
+    refSiteId: z.string().uuid().optional(),
+    vendorId: z.string().uuid().optional(),
     entryClass: entryClassFilterSchema,
     flowType: flowTypeFilterSchema,
     entryType: entryTypeSchema.optional(),

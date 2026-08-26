@@ -32,6 +32,7 @@ import {
   validateAgencyDistrict,
   validateCategorySubCategories,
   categoryFieldsForFlow,
+  validateSiteRefPair,
 } from './finance/financeValidation.service.js'
 import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
 import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
@@ -56,6 +57,8 @@ function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput
     ...(query.agencyId ? { agencyId: query.agencyId } : {}),
     ...(query.districtId ? { districtId: query.districtId } : {}),
     ...(query.siteId ? { siteId: query.siteId } : {}),
+    ...(query.refSiteId ? { refSiteId: query.refSiteId } : {}),
+    ...(query.vendorId ? { vendorId: query.vendorId } : {}),
     ...(query.entryClass ? { entryClass: query.entryClass } : {}),
     ...(query.flowType ? { flowType: query.flowType } : {}),
     ...(query.entryType ? { entryType: query.entryType } : {}),
@@ -93,6 +96,7 @@ export type ImportBankEntryInput = {
   agencyId?: string
   districtId?: string
   siteId?: string
+  refSiteId?: string
   categoryId?: string
   subCategoryIds?: string[]
   reference?: string
@@ -145,6 +149,9 @@ export class BankEntryService {
       }
       await validateCategorySubCategories(body.categoryId, subCategoryIds)
     }
+    if (body.siteId || body.refSiteId) {
+      await validateSiteRefPair(body.siteId, body.refSiteId)
+    }
     return bankEntryRepository.create(
       {
         date: parseDateOnly(body.date),
@@ -158,6 +165,7 @@ export class BankEntryService {
         agency: body.agencyId ? { connect: { id: body.agencyId } } : undefined,
         district: body.districtId ? { connect: { id: body.districtId } } : undefined,
         site: body.siteId ? { connect: { id: body.siteId } } : undefined,
+        refSite: body.refSiteId ? { connect: { id: body.refSiteId } } : undefined,
         category: body.categoryId ? { connect: { id: body.categoryId } } : undefined,
         entrySubCategories: nestedSubCategoriesCreate(subCategoryIds),
         reference: body.reference?.trim() || null,
@@ -220,6 +228,7 @@ export class BankEntryService {
     await validateActiveBank(body.bankId)
     const categories = categoryFieldsForFlow(mapped.flowType, body.categoryId, body.subCategoryIds)
     await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
+    await validateSiteRefPair(body.siteId, body.refSiteId)
     const geo = await validateAgencyDistrict(body.agencyId, body.districtId)
     const amount = round2(body.amount)
     const createdById = req.user?.id
@@ -246,6 +255,7 @@ export class BankEntryService {
           district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
           vendor: body.vendorId ? { connect: { id: body.vendorId } } : undefined,
           site: body.siteId ? { connect: { id: body.siteId } } : undefined,
+          refSite: body.refSiteId ? { connect: { id: body.refSiteId } } : undefined,
           reference: body.reference?.trim() || null,
           notes: body.notes?.trim() || null,
           capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
@@ -295,6 +305,10 @@ export class BankEntryService {
       body.subCategoryIds !== undefined ? body.subCategoryIds ?? [] : existingSubIds,
     )
     await validateCategorySubCategories(categories.categoryId, categories.subCategoryIds)
+    await validateSiteRefPair(
+      body.siteId !== undefined ? body.siteId : current.siteId,
+      body.refSiteId !== undefined ? body.refSiteId : current.refSiteId,
+    )
     const geo = await validateAgencyDistrict(
       body.agencyId !== undefined ? body.agencyId : current.agencyId,
       body.districtId !== undefined ? body.districtId : current.districtId,
@@ -360,6 +374,11 @@ export class BankEntryService {
             ? body.siteId
               ? { site: { connect: { id: body.siteId } } }
               : { site: { disconnect: true } }
+            : {}),
+          ...(body.refSiteId !== undefined
+            ? body.refSiteId
+              ? { refSite: { connect: { id: body.refSiteId } } }
+              : { refSite: { disconnect: true } }
             : {}),
           ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
           ...(body.notes !== undefined ? { notes: body.notes?.trim() || null } : {}),

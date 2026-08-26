@@ -186,6 +186,7 @@ describe('Sheet1 classify', () => {
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok' && outcome.value.kind === 'secondary') {
       expect(outcome.value.secondarySiteId).toBe('ss-1')
+      expect(outcome.value.siteId).toBe('site-main-2')
       expect(outcome.value.mainSiteName).toBe('Meerut')
     }
   })
@@ -647,6 +648,7 @@ describe('Sheet1 classify', () => {
       expect(outcome.value.vendorId).toBe('ven-h')
       expect(outcome.value.mainSiteName).toBe('Main Camp')
       expect(outcome.value.secondarySiteId).toBe('ss-1')
+      expect(outcome.value.siteId).toBe('site-1')
     }
   })
 

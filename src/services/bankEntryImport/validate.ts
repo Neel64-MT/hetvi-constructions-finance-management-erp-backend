@@ -412,11 +412,13 @@ export function classifySheet1Row(
 
     let secondarySiteId: string | undefined
     let mainSiteName: string | undefined
+    let siteId: string | undefined
     if (mapped.siteName.trim()) {
       const ss = masters.secondarySitesByName.get(norm(mapped.siteName))
       if (ss) {
         secondarySiteId = ss.id
         mainSiteName = ss.mainSiteName
+        siteId = ss.siteId
       } else {
         bumpSecondaryUnresolved(unresolvedSecondaryMap, mapped.siteName, raw.excelRow)
       }
@@ -435,6 +437,7 @@ export function classifySheet1Row(
       agencyId: party.agencyId,
       siteName: mapped.siteName,
       secondarySiteId,
+      siteId,
       mainSiteName,
       particular: mapped.particular,
       detailsT: mapped.detailsT,
@@ -570,6 +573,7 @@ export function classifySheet1Row(
 
   // Site Name → siteId only when Type = Site (Secondary handled in its own branch)
   let siteId: string | undefined
+  let refSiteId: string | undefined
   if (rowTypeLower === BANK_IMPORT_TYPE_SITE && mapped.siteName.trim()) {
     const siteKey = norm(mapped.siteName)
     const main = masters.sitesByName?.get(siteKey)
@@ -577,7 +581,10 @@ export function classifySheet1Row(
       siteId = main.id
     } else {
       const ss = masters.secondarySitesByName.get(siteKey)
-      if (ss) siteId = ss.siteId
+      if (ss) {
+        siteId = ss.siteId
+        refSiteId = ss.id
+      }
     }
   }
 
@@ -598,6 +605,7 @@ export function classifySheet1Row(
     vendorId: party.vendorId,
     agencyId: party.agencyId,
     siteId,
+    refSiteId,
     categoryId,
     subCategoryIds,
     reference: reference?.slice(0, 128),

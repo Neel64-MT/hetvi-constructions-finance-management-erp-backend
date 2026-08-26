@@ -365,7 +365,7 @@ async function createSecondaryBillFromImport(
       reference: null,
       agencyId,
       districtId,
-      siteName: row.siteName?.trim() || mainSiteName || null,
+      siteName: mainSiteName || row.siteName?.trim() || null,
       itemName: row.particular || row.detailsT || null,
       netAmount,
       gstPercent: 0,
@@ -996,7 +996,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       }
     }
 
-    // --- Process Secondary → Bill ---
+    // --- Process Secondary → BankEntry (with parent site) + Bill ---
     for (const item of secondaryRows) {
       if (await isCancelled(jobId)) {
         await rollbackJobEntries(jobId)
@@ -1005,11 +1005,42 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       }
 
       try {
+        const bankId = item.bankId
+        if (!bankId) {
+          throw new Error(`Bank Type "${item.bankType}" not resolved`)
+        }
         const mainSiteName = item.mainSiteName ?? (await resolveMainSiteName(item.siteName))
         const party = await resolveImportPartyLinks(item)
+        const notes = item.detailsT ? `Subtitle: ${item.detailsT}` : undefined
 
-        await prisma.$transaction(async (tx) => {
-          const billId = await createSecondaryBillFromImport(
+        const { bankEntryId } = await prisma.$transaction(async (tx) => {
+          await lockBankRow(tx, bankId)
+          const balance = await getCurrentBankBalance(tx, bankId)
+          const bank = await tx.bank.findFirst({ where: { id: bankId, deletedAt: null } })
+          const ccLimit = bank?.ccLimit != null ? bank.ccLimit.toNumber() : 0
+          if (item.amount > round2(balance + ccLimit) + 0.0001) {
+            throw new Error(`Insufficient bank balance (available ${round2(balance + ccLimit)})`)
+          }
+
+          const created = await bankEntryService.createImported(
+            {
+              operation: 'expense',
+              date: item.date,
+              title: item.title,
+              amount: item.amount,
+              bankId,
+              vendorId: party.vendorId,
+              agencyId: party.agencyId,
+              districtId: party.districtId ?? undefined,
+              siteId: item.siteId,
+              refSiteId: item.secondarySiteId,
+              notes: notes?.slice(0, 4000),
+            },
+            { tx, createdById: existing.createdById ?? undefined },
+          )
+          await recalculateBankSnapshots(tx, bankId)
+
+          await createSecondaryBillFromImport(
             item,
             party.agencyId,
             party.districtId ?? null,
@@ -1017,10 +1048,12 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
             existing.createdById ?? null,
             tx,
           )
+
           await importJobRepository.createRows(
-            [{ jobId, excelRow: item.excelRow, status: 'success', raw: item.raw, createdEntryId: billId }],
+            [{ jobId, excelRow: item.excelRow, status: 'success', raw: item.raw, createdEntryId: created.id }],
             tx,
           )
+          return { bankEntryId: created.id }
         })
 
         successCount += 1
@@ -1033,6 +1066,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           amount: item.amount,
           operation: 'expense',
           bankType: item.bankType,
+          entryId: bankEntryId,
         })
       } catch (err) {
         failedCount += 1
@@ -1231,6 +1265,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
                   agencyId,
                   districtId,
                   siteId: item.siteId,
+                  refSiteId: item.refSiteId,
                   categoryId: item.categoryId,
                   subCategoryIds: item.subCategoryIds,
                   reference: item.reference,

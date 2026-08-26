@@ -31,6 +31,7 @@ export const createBankEntryBodySchema = z
     districtId: z.string().uuid().optional(),
     vendorId: z.string().uuid().optional(),
     siteId: z.string().uuid().optional(),
+    refSiteId: z.string().uuid().optional(),
     reference: referenceSchema,
     notes: remarksSchema,
     capexOpex: capexOpexSchema,
@@ -46,6 +47,8 @@ export const updateBankEntryBodySchema = createBankEntryBodySchema
     operation: bankOperationSchema.optional(),
     categoryId: z.string().uuid().nullable().optional(),
     subCategoryIds: z.array(z.string().uuid()).max(50).nullable().optional(),
+    siteId: z.string().uuid().nullable().optional(),
+    refSiteId: z.string().uuid().nullable().optional(),
   })
   .strict()
 

@@ -57,6 +57,10 @@ export class SecondarySiteRepository {
   countCashEntryRefs(id: string) {
     return prisma.cashEntry.count({ where: { refSiteId: id, deletedAt: null } })
   }
+
+  countBankEntryRefs(id: string) {
+    return prisma.bankEntry.count({ where: { refSiteId: id, deletedAt: null } })
+  }
 }
 
 export const secondarySiteRepository = new SecondarySiteRepository()

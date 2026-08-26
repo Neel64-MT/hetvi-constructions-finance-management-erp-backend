@@ -24,7 +24,7 @@ export const SHEET1_HEADERS = [
 
 /**
  * Type column values and their routing:
- *  Secondary → Bill Register (commission left at 0 for the user to enter; not a BankEntry)
+ *  Secondary → Bill Register (commission left at 0) + BankEntry with siteId from secondary’s parent main site
  *  TRF       → bank↔cash transfer (not a BankEntry, excluded from P&L)
  *  Loan      → Loan register (create loan or add repayment; linked bank entry)
  *  Site      → normal BankEntry; Excel Site Name → BankEntry.siteId
@@ -53,7 +53,7 @@ export const SHEET1_MAPPING_WARNINGS = [
   'Contractor and Paymentor are not stored on BankEntry',
   'Ch No. is not stored on BankEntry',
   'Sr.No is used only for in-file uniqueness; duplicate Sr.No aborts the job',
-  'Type=Secondary rows are routed to Bill Register with commission left blank for the user to enter',
+  'Type=Secondary rows create a BankEntry (Site = parent main site) and a Bill with commission left blank',
   'Type=TRF rows are created as bank↔cash transfers (excluded from P&L)',
   'Type=Loan rows create or update loans in Loan register with a linked bank entry',
   'Type=Investment rows create Investment + Cash (not Bank Register; Site Name ignored for now)',
@@ -116,6 +116,8 @@ export type ValidatedBankRow = {
   agencyId?: string
   /** Main site resolved from Excel Site Name */
   siteId?: string
+  /** Secondary site when Site Name matched Secondary Site master (Type=Site) */
+  refSiteId?: string
   categoryId?: string
   subCategoryIds?: string[]
   reference?: string
@@ -143,6 +145,8 @@ export type ValidatedSecondaryRow = {
   /** Site Name column value — typically a secondary site name */
   siteName: string
   secondarySiteId?: string
+  /** Parent main site id — assigned on BankEntry.siteId so Bank Register Site column shows it */
+  siteId?: string
   /** Parent main site name stored on Bill.siteName for P&L rollup */
   mainSiteName?: string
   particular: string
