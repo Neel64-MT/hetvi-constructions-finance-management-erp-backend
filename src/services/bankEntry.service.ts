@@ -60,6 +60,7 @@ function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput
     ...(query.refSiteId ? { refSiteId: query.refSiteId } : {}),
     ...(query.vendorId ? { vendorId: query.vendorId } : {}),
     ...(query.entryClass ? { entryClass: query.entryClass } : {}),
+    ...(query.capexOpex ? { capexOpex: query.capexOpex } : {}),
     ...(query.flowType ? { flowType: query.flowType } : {}),
     ...(query.entryType ? { entryType: query.entryType } : {}),
     ...(fromDate || toDate

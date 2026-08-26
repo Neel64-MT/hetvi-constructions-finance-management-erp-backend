@@ -43,6 +43,7 @@ export function financeListQuerySchema(sortFields: [string, ...string[]]) {
     refSiteId: z.string().uuid().optional(),
     vendorId: z.string().uuid().optional(),
     entryClass: entryClassFilterSchema,
+    capexOpex: capexOpexSchema,
     flowType: flowTypeFilterSchema,
     entryType: entryTypeSchema.optional(),
     paymentSource: paymentSourceSchema.optional(),
