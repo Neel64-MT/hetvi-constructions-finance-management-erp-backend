@@ -941,10 +941,11 @@ describe('Sr.No uniqueness', () => {
 })
 
 describe('P&L commission line', () => {
-  it('uses Commission rather than Miscellaneous for bill commission', async () => {
+  it('labels bill commission as Miscellaneous Expense', async () => {
     const src = await import('../../src/services/dashboard/dashboardReports.service.js')
-    expect(src.PNL_COMMISSION_NAME).toBe('Commission')
-    expect(src.PNL_MISCELLANEOUS_NAME).toBe('Miscellaneous')
+    expect(src.PNL_COMMISSION_NAME).toBe('Miscellaneous Expense')
+    expect(src.PNL_MISCELLANEOUS_NAME).toBe('Miscellaneous Expense')
+    expect(src.PNL_COMMISSION_ID).toBe(src.PNL_MISCELLANEOUS_ID)
   })
 
   it('rolls secondary site names up to the parent main site', async () => {
