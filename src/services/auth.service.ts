@@ -24,7 +24,7 @@ import {
   normalizeEmail,
   pickDisplayRole,
 } from '../shared/utils/index.js'
-import type { ForgotPasswordBody, LoginBody, ResetPasswordBody, SignupBody } from '../validators/auth.validator.js'
+import type { ForgotPasswordBody, LoginBody, ResetPasswordBody, SignupBody, UpdateMeBody } from '../validators/auth.validator.js'
 import { loginProtectionService } from './auth/loginProtection.service.js'
 import { passwordService } from './password.service.js'
 import { permissionService } from './permission.service.js'
@@ -134,7 +134,22 @@ export class AuthService {
   async refresh(rawRefreshToken: string, req: Request): Promise<AuthTokensResult> {
     const anyStored = await refreshTokenRepository.findByRawToken(rawRefreshToken)
 
+    // Concurrent refresh (React Strict Mode / multi-tab): the presented token was
+    // just rotated by a parallel request. Follow the replacement within a short
+    // grace window instead of treating it as token theft.
     if (anyStored?.revokedAt && anyStored.replacedByTokenId) {
+      const replacement = await refreshTokenRepository.findById(anyStored.replacedByTokenId)
+      const graceMs = 60_000
+      const freshEnough =
+        replacement != null &&
+        replacement.revokedAt == null &&
+        replacement.expiresAt > new Date() &&
+        Date.now() - replacement.createdAt.getTime() < graceMs
+
+      if (freshEnough && replacement) {
+        return this.rotateRefreshToken(replacement, req)
+      }
+
       await refreshTokenRepository.revokeAllForUser(anyStored.userId)
       await userRepository.bumpTokenVersion(anyStored.userId)
       await invalidateUserSession(anyStored.userId)
@@ -149,6 +164,13 @@ export class AuthService {
       throw new AuthenticationError('Invalid refresh token')
     }
 
+    return this.rotateRefreshToken(stored, req)
+  }
+
+  private async rotateRefreshToken(
+    stored: NonNullable<Awaited<ReturnType<typeof refreshTokenRepository.findByRawToken>>>,
+    req: Request,
+  ): Promise<AuthTokensResult> {
     const rememberMe = stored.rememberMe
     const expiresAt = addDurationMs(this.refreshExpiresIn(rememberMe))
     const newRaw = generateOpaqueToken()
@@ -275,6 +297,28 @@ export class AuthService {
     const roleCodes = this.getRoleCodes(user)
     const permissions = await permissionService.getPermissionsForRoles(roleCodes)
     return this.mapUserResponse(user, permissions)
+  }
+
+  async updateMe(userId: string, body: UpdateMeBody, req: Request): Promise<AuthUserResponse> {
+    const current = await userRepository.findById(userId)
+    if (!current) throw new NotFoundError('User not found')
+
+    const email = normalizeEmail(body.email)
+    if (email !== current.email) {
+      const existing = await userRepository.findByEmail(email)
+      if (existing && existing.id !== userId) {
+        throw new ConflictError('This email is already taken by another user', {
+          field: 'email',
+        })
+      }
+      await userRepository.updateUser(userId, { email })
+      await invalidateUserSession(userId)
+      await this.logAuth(AuditAction.AUTH_PROFILE_UPDATE, userId, req, {
+        email,
+      })
+    }
+
+    return this.getMe(userId)
   }
 
   private async issueTokens(

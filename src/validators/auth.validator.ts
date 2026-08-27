@@ -43,7 +43,14 @@ export const resetPasswordBodySchema = z
     path: ['confirmPassword'],
   })
 
+export const updateMeBodySchema = z
+  .object({
+    email: emailSchema,
+  })
+  .strict()
+
 export type LoginBody = z.infer<typeof loginBodySchema>
 export type SignupBody = z.infer<typeof signupBodySchema>
 export type ForgotPasswordBody = z.infer<typeof forgotPasswordBodySchema>
 export type ResetPasswordBody = z.infer<typeof resetPasswordBodySchema>
+export type UpdateMeBody = z.infer<typeof updateMeBodySchema>

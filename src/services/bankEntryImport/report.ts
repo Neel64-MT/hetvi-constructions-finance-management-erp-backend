@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs'
 import type { ImportJobRow } from '@prisma/client'
+import { userFacingErrorMessage } from '../../shared/errors/userFacingMessage.js'
 
 export type LogSuccessRow = {
   excelRow: number
@@ -20,6 +21,11 @@ export type LogFailRow = {
   reason: string
 }
 
+/** Opening-balance rows previously persisted as skips — hide from downloadable import logs. */
+export function isOpeningBalanceLogReason(reason: string | null | undefined): boolean {
+  return Boolean(reason && /OPENING:\s*balance row skipped/i.test(reason))
+}
+
 /**
  * One workbook with Success + Failed sheets (table format).
  * Failed sheet includes Excel row number and failure/skip reason.
@@ -29,20 +35,21 @@ export async function buildCombinedImportLog(opts: {
   failed: LogFailRow[]
 }): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
   const workbook = new ExcelJS.Workbook()
+  const failed = opts.failed.filter((r) => !isOpeningBalanceLogReason(r.reason))
 
   const summary = workbook.addWorksheet('Summary')
   summary.columns = [
     { header: 'Metric', key: 'metric', width: 24 },
     { header: 'Count', key: 'count', width: 12 },
   ]
-  const failedOnly = opts.failed.filter((r) => r.status === 'failed').length
-  const skippedOnly = opts.failed.filter((r) => r.status === 'skipped').length
+  const failedOnly = failed.filter((r) => r.status === 'failed').length
+  const skippedOnly = failed.filter((r) => r.status === 'skipped').length
   summary.addRow({ metric: 'Success', count: opts.success.length })
   summary.addRow({ metric: 'Failed', count: failedOnly })
   summary.addRow({ metric: 'Skipped', count: skippedOnly })
   summary.addRow({
     metric: 'Total rows in log',
-    count: opts.success.length + opts.failed.length,
+    count: opts.success.length + failed.length,
   })
 
   const ok = workbook.addWorksheet('Success')
@@ -80,12 +87,12 @@ export async function buildCombinedImportLog(opts: {
     { header: 'Sr.No', key: 'srNo', width: 10 },
     { header: 'Reason', key: 'reason', width: 70 },
   ]
-  for (const r of opts.failed) {
+  for (const r of failed) {
     fail.addRow({
       status: r.status === 'skipped' ? 'Skipped' : 'Failed',
       excelRow: r.excelRow,
       srNo: r.srNo ?? '',
-      reason: r.reason,
+      reason: userFacingErrorMessage(new Error(r.reason), r.reason || 'This row could not be imported.'),
     })
   }
 
@@ -97,8 +104,10 @@ export async function buildCombinedImportLog(opts: {
   }
 }
 
-/** Rebuild combined log from persisted job rows when stored log file is missing. */
-export async function buildCombinedImportLogFromRows(rows: ImportJobRow[]) {
+export function persistedRowsToBankLogs(rows: ImportJobRow[]): {
+  success: LogSuccessRow[]
+  failed: LogFailRow[]
+} {
   const success: LogSuccessRow[] = []
   const failed: LogFailRow[] = []
   for (const r of rows) {
@@ -127,7 +136,12 @@ export async function buildCombinedImportLogFromRows(rows: ImportJobRow[]) {
       })
     }
   }
-  return buildCombinedImportLog({ success, failed })
+  return { success, failed }
+}
+
+/** Rebuild combined log from persisted job rows when stored log file is missing. */
+export async function buildCombinedImportLogFromRows(rows: ImportJobRow[]) {
+  return buildCombinedImportLog(persistedRowsToBankLogs(rows))
 }
 
 /** @deprecated prefer buildCombinedImportLog / buildCombinedImportLogFromRows */

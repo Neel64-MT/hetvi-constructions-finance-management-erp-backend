@@ -100,6 +100,7 @@ export class RefundService {
       if (register === 'bank') {
         const expenseRow = await tx.bankEntry.findFirstOrThrow({
           where: { id: expenseId, deletedAt: null },
+          include: { entrySubCategories: { select: { subCategoryId: true } } },
         })
         await assertRefundEligible(tx, expenseRow)
         const leg = refundLegFor(expenseRow)
@@ -116,6 +117,7 @@ export class RefundService {
             requested: amount,
           })
         }
+        const subIds = expenseRow.entrySubCategories.map((s) => s.subCategoryId)
         const created = await bankEntryRepository.create(
           {
             date: parseDateOnly(body.date),
@@ -126,8 +128,8 @@ export class RefundService {
             flowType: leg.flowType,
             bank: { connect: { id: expenseRow.bankId } },
             category: expenseRow.categoryId ? { connect: { id: expenseRow.categoryId } } : undefined,
-            subCategory: expenseRow.subCategoryId
-              ? { connect: { id: expenseRow.subCategoryId } }
+            entrySubCategories: subIds.length
+              ? { create: subIds.map((subCategoryId) => ({ subCategory: { connect: { id: subCategoryId } } })) }
               : undefined,
             reference: body.reference?.trim() || null,
             notes: body.remarks?.trim() || null,
@@ -154,6 +156,7 @@ export class RefundService {
 
       const expenseRow = await tx.cashEntry.findFirstOrThrow({
         where: { id: expenseId, deletedAt: null },
+        include: { entrySubCategories: { select: { subCategoryId: true } } },
       })
       await assertRefundEligible(tx, expenseRow)
       const leg = refundLegFor(expenseRow)
@@ -170,6 +173,7 @@ export class RefundService {
           requested: amount,
         })
       }
+      const subIds = expenseRow.entrySubCategories.map((s) => s.subCategoryId)
       const created = await cashEntryRepository.create(
         {
           date: parseDateOnly(body.date),
@@ -179,8 +183,8 @@ export class RefundService {
           entryClass: 'operating',
           flowType: leg.flowType,
           category: expenseRow.categoryId ? { connect: { id: expenseRow.categoryId } } : undefined,
-          subCategory: expenseRow.subCategoryId
-            ? { connect: { id: expenseRow.subCategoryId } }
+          entrySubCategories: subIds.length
+            ? { create: subIds.map((subCategoryId) => ({ subCategory: { connect: { id: subCategoryId } } })) }
             : undefined,
           site: expenseRow.siteId ? { connect: { id: expenseRow.siteId } } : undefined,
           reference: body.reference?.trim() || null,

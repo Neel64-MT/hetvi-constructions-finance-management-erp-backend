@@ -12,11 +12,10 @@ describe('normalizeAgencyRawRow', () => {
     expect(normalizeAgencyRawRow({ Party: ' Heer ', District: ' Aurangabad ' })).toEqual({
       party: 'Heer',
       district: 'Aurangabad',
-      status: 'active',
     })
   })
 
-  it('accepts Party Name / Agency aliases', () => {
+  it('accepts Party Name / Agency / Agency Name aliases', () => {
     expect(normalizeAgencyRawRow({ 'Party Name': 'Acme', District: 'Pune' })).toMatchObject({
       party: 'Acme',
       district: 'Pune',
@@ -25,13 +24,25 @@ describe('normalizeAgencyRawRow', () => {
       party: 'Beta',
       district: 'Pune',
     })
+    expect(normalizeAgencyRawRow({ 'Agency Name': 'Gamma', District: 'Surat' })).toMatchObject({
+      party: 'Gamma',
+      district: 'Surat',
+    })
+  })
+
+  it('ignores a status column when present', () => {
+    expect(
+      normalizeAgencyRawRow({ Party: 'Solo', District: '', status: 'inactive' }),
+    ).toEqual({
+      party: 'Solo',
+      district: '',
+    })
   })
 
   it('accepts import rows with party only (no district column value)', () => {
     expect(normalizeAgencyRawRow({ Party: 'Solo Agency' })).toEqual({
       party: 'Solo Agency',
       district: '',
-      status: 'active',
     })
   })
 
@@ -53,23 +64,23 @@ describe('agencyImportSchema', () => {
     expect(agencyImportSchema.safeParse({ party: 'A', district: '' }).success).toBe(true)
   })
 
-  it('defaults status to active and district to empty string', () => {
+  it('defaults district to empty string and does not require status', () => {
     const parsed = agencyImportSchema.parse({ party: 'A' })
-    expect(parsed.status).toBe('active')
     expect(parsed.district).toBe('')
+    expect('status' in parsed).toBe(false)
   })
 })
 
 describe('agencyImportDuplicateKey', () => {
   it('keys by district and party case-insensitively', () => {
     expect(
-      agencyImportDuplicateKey({ party: 'Heer Construction', district: 'Aurangabad', status: 'active' }),
+      agencyImportDuplicateKey({ party: 'Heer Construction', district: 'Aurangabad' }),
     ).toBe('aurangabad::heer construction')
   })
 
   it('keys agencies without district separately from district-scoped names', () => {
-    const withDistrict = agencyImportDuplicateKey({ party: 'Acme', district: 'Pune', status: 'active' })
-    const withoutDistrict = agencyImportDuplicateKey({ party: 'Acme', district: '', status: 'active' })
+    const withDistrict = agencyImportDuplicateKey({ party: 'Acme', district: 'Pune' })
+    const withoutDistrict = agencyImportDuplicateKey({ party: 'Acme', district: '' })
     expect(withDistrict).not.toBe(withoutDistrict)
   })
 })

@@ -19,8 +19,12 @@ export interface LedgerEntryDto {
   bankName?: string
   categoryId?: string
   categoryName?: string
+  /** @deprecated Prefer subCategoryIds — first assigned sub for compatibility. */
   subCategoryId?: string
+  /** @deprecated Prefer subCategoryNames — first assigned sub for compatibility. */
   subCategoryName?: string
+  subCategoryIds?: string[]
+  subCategoryNames?: string[]
   agencyId?: string
   agencyName?: string
   districtId?: string
@@ -49,7 +53,22 @@ export interface LedgerEntryDto {
   updatedAt: string
 }
 
+function mapEntrySubCategories(
+  rows?: { subCategoryId: string; subCategory?: { id: string; name: string } | null }[],
+): { subCategoryIds: string[]; subCategoryNames: string[]; subCategoryId?: string; subCategoryName?: string } {
+  const subs = rows ?? []
+  const subCategoryIds = subs.map((r) => r.subCategoryId)
+  const subCategoryNames = subs.map((r) => r.subCategory?.name).filter((n): n is string => Boolean(n))
+  return {
+    subCategoryIds,
+    subCategoryNames,
+    subCategoryId: subCategoryIds[0],
+    subCategoryName: subCategoryNames[0],
+  }
+}
+
 export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
+  const subs = mapEntrySubCategories(row.entrySubCategories)
   return {
     id: row.id,
     registerType: 'bank',
@@ -65,8 +84,7 @@ export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
     bankName: row.bank.name,
     categoryId: row.categoryId ?? undefined,
     categoryName: row.category?.name,
-    subCategoryId: row.subCategoryId ?? undefined,
-    subCategoryName: row.subCategory?.name,
+    ...subs,
     agencyId: row.agencyId ?? undefined,
     agencyName: row.agency?.name,
     districtId: row.districtId ?? undefined,
@@ -75,6 +93,8 @@ export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
     vendorName: row.vendor?.name,
     siteId: row.siteId ?? undefined,
     siteName: row.site?.name,
+    refSiteId: row.refSiteId ?? undefined,
+    refSiteName: row.refSite?.name,
     reference: row.reference ?? undefined,
     notes: row.notes ?? undefined,
     capexOpex: row.capexOpex ?? undefined,
@@ -89,6 +109,7 @@ export function mapBankEntry(row: BankEntryWithRelations): LedgerEntryDto {
 }
 
 export function mapCashEntry(row: CashEntryWithRelations): LedgerEntryDto {
+  const subs = mapEntrySubCategories(row.entrySubCategories)
   return {
     id: row.id,
     registerType: 'cash',
@@ -102,8 +123,7 @@ export function mapCashEntry(row: CashEntryWithRelations): LedgerEntryDto {
     refundApply: row.refundApply,
     categoryId: row.categoryId ?? undefined,
     categoryName: row.category?.name,
-    subCategoryId: row.subCategoryId ?? undefined,
-    subCategoryName: row.subCategory?.name,
+    ...subs,
     agencyId: row.agencyId ?? undefined,
     agencyName: row.agency?.name,
     districtId: row.districtId ?? undefined,

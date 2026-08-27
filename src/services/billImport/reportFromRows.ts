@@ -1,7 +1,7 @@
 import type { ImportJobRow } from '@prisma/client'
 import { buildBillCombinedImportLog, identifyBillImportRaw } from './report.js'
 
-export async function buildBillCombinedImportLogFromRows(rows: ImportJobRow[]) {
+export function persistedRowsToBillLogs(rows: ImportJobRow[]) {
   const success = rows
     .filter((r) => r.status === 'success')
     .map((r) => {
@@ -31,5 +31,9 @@ export async function buildBillCombinedImportLogFromRows(rows: ImportJobRow[]) {
         total: id.total,
       }
     })
-  return buildBillCombinedImportLog({ success, failed })
+  return { success, failed }
+}
+
+export async function buildBillCombinedImportLogFromRows(rows: ImportJobRow[]) {
+  return buildBillCombinedImportLog(persistedRowsToBillLogs(rows))
 }

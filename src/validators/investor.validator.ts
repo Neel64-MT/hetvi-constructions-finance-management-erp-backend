@@ -11,7 +11,12 @@ export const listInvestorsQuerySchema = masterListQuerySchema([
   'createdAt',
   'phone',
   'status',
-]).strict()
+])
+  .extend({
+    // Dropdown hydration (import mapping, investment forms) requests up to 200.
+    limit: z.coerce.number().int().min(1).max(200).default(20),
+  })
+  .strict()
 
 const optionalEmailSchema = z
   .union([emailSchema, z.literal('')])

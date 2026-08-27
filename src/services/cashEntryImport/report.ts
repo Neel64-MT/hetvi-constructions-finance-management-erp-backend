@@ -96,7 +96,10 @@ export async function buildCashCombinedImportLog(opts: {
   }
 }
 
-export async function buildCashCombinedImportLogFromRows(rows: ImportJobRow[]) {
+export function persistedRowsToCashLogs(rows: ImportJobRow[]): {
+  success: CashLogSuccessRow[]
+  failed: CashLogFailRow[]
+} {
   const success: CashLogSuccessRow[] = []
   const failed: CashLogFailRow[] = []
   for (const r of rows) {
@@ -126,5 +129,9 @@ export async function buildCashCombinedImportLogFromRows(rows: ImportJobRow[]) {
       })
     }
   }
-  return buildCashCombinedImportLog({ success, failed })
+  return { success, failed }
+}
+
+export async function buildCashCombinedImportLogFromRows(rows: ImportJobRow[]) {
+  return buildCashCombinedImportLog(persistedRowsToCashLogs(rows))
 }

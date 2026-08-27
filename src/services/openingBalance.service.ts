@@ -9,7 +9,7 @@ import { settingRepository } from '../repositories/setting.repository.js'
 import { logFinanceAudit } from '../shared/audit/auditFinance.js'
 import { SETTINGS_KEYS, DEFAULT_COMPANY_SETTINGS } from '../constants/settingsKeys.js'
 import { ConflictError, NotFoundError } from '../shared/exceptions/AppError.js'
-import { decimalToNumber, round2 } from '../shared/finance/money.js'
+import { decimalToNumber, parseDateOnly, round2, signedAmount } from '../shared/finance/money.js'
 import { companyValueSchema } from '../validators/setting.validator.js'
 import {
   getCompanyCashSettings,
@@ -62,6 +62,64 @@ export class OpeningBalanceService {
       openingCashBalance: round2(cashBundle.openingCash),
       currentCashBalance: round2(cashBundle.currentCash),
       cashLedgerFromDate: cashBundle.cashLedgerFromDate,
+      banks: bankRows,
+    }
+  }
+
+  /** Cash and bank balances including movements on or before asOfDate (inclusive). */
+  async getSummaryAsOf(asOfDate: string) {
+    const asOf = parseDateOnly(asOfDate)
+    const banks = await prisma.bank.findMany({
+      where: { deletedAt: null, status: 'active' },
+      orderBy: { name: 'asc' },
+    })
+
+    const settings = await prisma.$transaction(async (tx) => getCompanyCashSettings(tx))
+    const cashDateFilter: Prisma.DateTimeFilter = {
+      lte: asOf,
+      ...(settings.cashLedgerFromDate ? { gte: parseDateOnly(settings.cashLedgerFromDate) } : {}),
+    }
+
+    const [cashGroups, bankGroups] = await Promise.all([
+      prisma.cashEntry.groupBy({
+        by: ['entryType'],
+        where: { deletedAt: null, date: cashDateFilter },
+        _sum: { amount: true },
+      }),
+      prisma.bankEntry.groupBy({
+        by: ['bankId', 'entryType'],
+        where: { deletedAt: null, date: { lte: asOf } },
+        _sum: { amount: true },
+      }),
+    ])
+
+    let cash = settings.openingCashBalance
+    for (const row of cashGroups) {
+      const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
+      cash += signedAmount(row.entryType, amount)
+    }
+
+    const movementByBank = new Map<string, number>()
+    for (const row of bankGroups) {
+      const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
+      const signed = signedAmount(row.entryType, amount)
+      movementByBank.set(row.bankId, round2((movementByBank.get(row.bankId) ?? 0) + signed))
+    }
+
+    const bankRows = banks.map((b) => {
+      const opening = decimalToNumber(b.openingBalance)
+      return {
+        bankId: b.id,
+        bankName: b.name,
+        openingBalance: opening,
+        currentBalance: round2(opening + (movementByBank.get(b.id) ?? 0)),
+      }
+    })
+
+    return {
+      openingCashBalance: round2(settings.openingCashBalance),
+      currentCashBalance: round2(cash),
+      cashLedgerFromDate: settings.cashLedgerFromDate,
       banks: bankRows,
     }
   }

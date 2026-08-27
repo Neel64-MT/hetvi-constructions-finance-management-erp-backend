@@ -40,6 +40,12 @@ import { createSite, createVendor } from '../cashEntryImport/masterResolve.js'
 import { invalidateLookupsCache } from '../common/cache/index.js'
 import { mapBillImportJobDto } from './jobDto.js'
 import { buildBillCombinedImportLogFromRows } from './reportFromRows.js'
+import {
+  shouldUseFailedOnlyRetry,
+  uniquePositiveInts,
+  withRetryExcelRows,
+  withoutRetryExcelRows,
+} from '../common/import/retryFailedOnly.js'
 
 function parseUnresolved(raw: unknown): UnresolvedAgenciesBundle {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_UNRESOLVED_AGENCIES }
@@ -332,7 +338,7 @@ export class BillImportService {
     return mapBillImportJobDto({ ...job, ...updated })
   }
 
-  async retry(jobId: string, userId: string, _body: RetryImportJobBody, req: Request) {
+  async retry(jobId: string, userId: string, body: RetryImportJobBody, req: Request) {
     const job = await importJobRepository.findById(jobId)
     if (!job || job.resource !== BILL_IMPORT_RESOURCE) throw new NotFoundError('Import job not found')
     if (job.createdById && job.createdById !== userId) throw new NotFoundError('Import job not found')
@@ -340,22 +346,48 @@ export class BillImportService {
       throw new ConflictError('Import job cannot be retried in current status', { status: job.status })
     }
 
-    await prisma.importJobRow.deleteMany({ where: { jobId } })
+    const failedExcelRows = shouldUseFailedOnlyRetry(job.status, body.mode)
+      ? uniquePositiveInts(
+          (await importJobRepository.listFailedExcelRows(jobId)).map((r) => r.excelRow),
+        )
+      : []
+    const failedOnly = failedExcelRows.length > 0
+    const retryMode = failedOnly ? 'failed_only' : 'full'
+
+    if (failedOnly) {
+      await importJobRepository.deleteRowsForExcelRows(jobId, failedExcelRows)
+    } else {
+      await importJobRepository.deleteAllRows(jobId)
+    }
+
+    const mapping = failedOnly
+      ? withRetryExcelRows(job.mapping, failedExcelRows)
+      : withoutRetryExcelRows(job.mapping)
+
     await importJobRepository.update(jobId, {
       status: 'queued',
-      processedRows: 0,
-      successCount: 0,
-      failedCount: 0,
-      skippedCount: 0,
-      percent: 0,
+      ...(failedOnly
+        ? { failedCount: 0 }
+        : {
+            processedRows: 0,
+            successCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            percent: 0,
+            startedAt: null,
+          }),
+      mapping: mapping as Prisma.InputJsonValue,
       completedAt: null,
       lastError: null,
+      unresolvedMasters: EMPTY_UNRESOLVED_AGENCIES as unknown as Prisma.InputJsonValue,
     })
 
     getJobQueue().enqueue(JOB_TYPES.IMPORT_PROCESS, {
       jobId,
       resource: BILL_IMPORT_RESOURCE,
       retry: true,
+      mode: retryMode,
+      ...(failedOnly ? { retryExcelRows: failedExcelRows } : {}),
     })
 
     await logActivity({
@@ -365,7 +397,7 @@ export class BillImportService {
       module: 'import',
       resourceType: 'ImportJob',
       resourceId: jobId,
-      message: `Retried bill import ${jobId}`,
+      message: `Retried bill import ${jobId} (${retryMode})`,
     })
 
     const full = await importJobRepository.findById(jobId)

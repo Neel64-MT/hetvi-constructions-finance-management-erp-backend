@@ -66,11 +66,15 @@ export class AgencyService {
     const name = body.name.trim()
     const dup = await agencyRepository.findByDistrictAndName(districtId, name)
     if (dup) {
-      throw new ConflictError(
-        districtId
-          ? 'An agency with this name already exists in the district'
-          : 'An agency with this name already exists without a district',
-      )
+      // Import "Create party" and masters UX: reuse / reactivate instead of hard conflict
+      if (dup.status !== 'active') {
+        const row = await agencyRepository.update(dup.id, { status: 'active' })
+        await logMasterAudit(req, AuditAction.MASTERS_UPDATE, 'agency', row.id)
+        return mapAgency(row)
+      }
+      const existing = await agencyRepository.findById(dup.id)
+      if (!existing) throw new NotFoundError('Agency not found')
+      return mapAgency(existing)
     }
     const row = await agencyRepository.create({
       name,

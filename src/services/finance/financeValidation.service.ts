@@ -16,10 +16,11 @@ export async function assertManualSource(source: string): Promise<void> {
 export function categoryFieldsForFlow(
   flowType: 'income' | 'expense' | null | undefined,
   categoryId?: string | null,
-  subCategoryId?: string | null,
-): { categoryId: string | null; subCategoryId: string | null } {
-  if (flowType === 'income') return { categoryId: null, subCategoryId: null }
-  return { categoryId: categoryId ?? null, subCategoryId: subCategoryId ?? null }
+  subCategoryIds?: string[] | null,
+): { categoryId: string | null; subCategoryIds: string[] } {
+  if (flowType === 'income') return { categoryId: null, subCategoryIds: [] }
+  const unique = [...new Set((subCategoryIds ?? []).filter((id): id is string => Boolean(id)))]
+  return { categoryId: categoryId ?? null, subCategoryIds: unique }
 }
 
 export async function validateCategoryPair(
@@ -44,6 +45,27 @@ export async function validateCategoryPair(
         subCategoryId: 'Invalid for category',
       })
     }
+  }
+}
+
+/** Validate zero-or-more sub categories under one category. */
+export async function validateCategorySubCategories(
+  categoryId: string | null | undefined,
+  subCategoryIds: string[] | null | undefined,
+): Promise<void> {
+  const ids = [...new Set((subCategoryIds ?? []).filter((id): id is string => Boolean(id)))]
+  if (!categoryId && ids.length === 0) return
+  if (ids.length > 0 && !categoryId) {
+    throw new ValidationAppError('Category is required when sub category is set', {
+      categoryId: 'Required',
+    })
+  }
+  if (categoryId) {
+    const cat = await categoryRepository.findById(categoryId)
+    if (!cat) throw new NotFoundError('Category not found')
+  }
+  for (const subCategoryId of ids) {
+    await validateCategoryPair(categoryId, subCategoryId)
   }
 }
 

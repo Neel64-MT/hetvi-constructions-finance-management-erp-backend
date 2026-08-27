@@ -2,9 +2,7 @@ import type { Request } from 'express'
 import type { ImportJobStatus } from '@prisma/client'
 import { logger } from '../../config/logger.js'
 import { AuditAction } from '../../enums/auditAction.enum.js'
-import { prisma } from '../../database/prisma.client.js'
 import { importJobRepository } from '../../repositories/importJob.repository.js'
-import { storedFileRepository } from '../../repositories/storedFile.repository.js'
 import { ConflictError, NotFoundError, ValidationAppError } from '../../shared/exceptions/AppError.js'
 import { logCommonAudit } from '../../shared/audit/auditCommon.js'
 import { paginatedResult } from '../../shared/utils/index.js'
@@ -17,11 +15,11 @@ import { getJobQueue } from '../common/queue/index.js'
 import { JOB_TYPES } from '../common/queue/jobQueue.js'
 import { scanUploadedBuffer } from '../common/virusScan.js'
 import { validateActiveBank } from '../finance/financeValidation.service.js'
-import { localStorageProvider } from '../common/storage/localStorageProvider.js'
 import type {
   ListImportJobRowsQuery,
   ListImportJobsQuery,
   ResolveBanksBody,
+  ResolveCategoriesBody,
   ResolveVendorsBody,
   RetryImportJobBody,
 } from '../../validators/bankEntryImport.validator.js'
@@ -35,8 +33,23 @@ import {
   DEFAULT_CASH_SKIP_KEYWORDS,
 } from './types.js'
 import { upsertBankTypeAlias } from './bankResolve.js'
+import {
+  normAlias,
+  parseCategoryAliasMap,
+  parseSubCategoryAliasMap,
+  subCategoryAliasKey,
+  validateActiveCategory,
+  validateCategoryMappingPair,
+} from './categoryResolve.js'
+import { parseInvestorAliasMap, validateActiveInvestor } from './investorResolve.js'
 import { mapImportJobDto } from './jobDto.js'
 import { buildCombinedImportLogFromRows } from './report.js'
+import {
+  shouldUseFailedOnlyRetry,
+  uniquePositiveInts,
+  withRetryExcelRows,
+  withoutRetryExcelRows,
+} from '../common/import/retryFailedOnly.js'
 
 export class BankEntryImportService {
   async upload(req: Request) {
@@ -240,11 +253,13 @@ export class BankEntryImportService {
     const mapping = (job.mapping ?? {}) as Record<string, unknown>
     const unresolvedVendors = (mapping.unresolvedVendors as unknown[]) ?? []
     const unresolvedSecondarySites = (mapping.unresolvedSecondarySites as unknown[]) ?? []
+    const unresolvedInvestors = (mapping.unresolvedInvestors as unknown[]) ?? []
     return {
       jobId,
       status: job.status,
       unresolvedVendors,
       unresolvedSecondarySites,
+      unresolvedInvestors,
     }
   }
 
@@ -268,6 +283,9 @@ export class BankEntryImportService {
       await validateActiveSecondarySite(m.secondarySiteId)
       await upsertSecondarySiteAlias(m.alias, m.secondarySiteId)
     }
+    for (const m of body.investorMappings ?? []) {
+      await validateActiveInvestor(m.investorId)
+    }
 
     const mapping = (job.mapping ?? {}) as Record<string, unknown>
     const existing = parseVendorAliasMap(mapping)
@@ -282,6 +300,10 @@ export class BankEntryImportService {
     for (const m of body.secondarySiteMappings ?? []) {
       existingSecondary[m.alias.trim().toLowerCase()] = m.secondarySiteId
     }
+    const existingInvestors = parseInvestorAliasMap(mapping)
+    for (const m of body.investorMappings ?? []) {
+      existingInvestors[m.alias.trim().toLowerCase()] = m.investorId
+    }
 
     const unresolvedVendors = (mapping.unresolvedVendors as Array<{ alias: string }>) ?? []
     const mappedAliases = new Set((body.mappings ?? []).map((m) => m.alias.trim().toLowerCase()))
@@ -295,14 +317,25 @@ export class BankEntryImportService {
       (u) => !mappedSites.has(String(u.alias).trim().toLowerCase()),
     )
 
-    const remainingCount = remainingVendors.length + remainingSecondary.length
+    const unresolvedInvestors = (mapping.unresolvedInvestors as Array<{ alias: string }>) ?? []
+    const mappedInvestors = new Set(
+      (body.investorMappings ?? []).map((m) => m.alias.trim().toLowerCase()),
+    )
+    const remainingInvestors = unresolvedInvestors.filter(
+      (u) => !mappedInvestors.has(String(u.alias).trim().toLowerCase()),
+    )
+
+    const remainingCount =
+      remainingVendors.length + remainingSecondary.length + remainingInvestors.length
     await importJobRepository.update(jobId, {
       mapping: {
         ...mapping,
         vendorAliases: existing,
         secondarySiteAliases: existingSecondary,
+        investorAliases: existingInvestors,
         unresolvedVendors: remainingVendors,
         unresolvedSecondarySites: remainingSecondary,
+        unresolvedInvestors: remainingInvestors,
       } as unknown as Prisma.InputJsonValue,
       lastError: remainingCount > 0 ? `${remainingCount} value(s) still need mapping` : null,
     })
@@ -314,10 +347,119 @@ export class BankEntryImportService {
       module: 'import',
       resourceType: 'ImportJob',
       resourceId: jobId,
-      message: `Resolved ${(body.mappings ?? []).length} party name(s) and ${(body.secondarySiteMappings ?? []).length} secondary site(s)`,
+      message: `Resolved ${(body.mappings ?? []).length} party name(s), ${(body.secondarySiteMappings ?? []).length} secondary site(s), and ${(body.investorMappings ?? []).length} investor(s)`,
     })
 
     return this.getUnresolvedVendors(jobId, userId)
+  }
+
+  async getUnresolvedCategories(jobId: string, userId: string) {
+    const job = await importJobRepository.findById(jobId)
+    if (!job || job.resource !== BANK_ENTRY_IMPORT_RESOURCE) {
+      throw new NotFoundError('Import job not found')
+    }
+    if (job.createdById && job.createdById !== userId) {
+      throw new NotFoundError('Import job not found')
+    }
+    const mapping = (job.mapping ?? {}) as Record<string, unknown>
+    return {
+      jobId,
+      status: job.status,
+      unresolvedCategories: (mapping.unresolvedCategories as unknown[]) ?? [],
+      unresolvedSubCategories: (mapping.unresolvedSubCategories as unknown[]) ?? [],
+    }
+  }
+
+  async resolveCategories(
+    jobId: string,
+    userId: string,
+    body: ResolveCategoriesBody,
+    req: Request,
+  ) {
+    const job = await importJobRepository.findById(jobId)
+    if (!job || job.resource !== BANK_ENTRY_IMPORT_RESOURCE) {
+      throw new NotFoundError('Import job not found')
+    }
+    if (job.createdById && job.createdById !== userId) {
+      throw new NotFoundError('Import job not found')
+    }
+    if (job.status !== 'needs_category_mapping') {
+      throw new ConflictError('Job is not waiting for category mapping', { status: job.status })
+    }
+
+    const mapping = (job.mapping ?? {}) as Record<string, unknown>
+    const existingCategoryAliases = parseCategoryAliasMap(mapping)
+    const existingSubCategoryAliases = parseSubCategoryAliasMap(mapping)
+
+    for (const m of body.categoryMappings ?? []) {
+      await validateActiveCategory(m.categoryId)
+      existingCategoryAliases[normAlias(m.alias)] = m.categoryId
+    }
+
+    for (const m of body.subCategoryMappings ?? []) {
+      const particularKey = normAlias(m.particularAlias)
+      const mappedCategoryId = existingCategoryAliases[particularKey] ?? m.categoryId
+      if (mappedCategoryId !== m.categoryId) {
+        throw new ValidationAppError('Sub category mapping category does not match Particular mapping', [
+          {
+            field: 'categoryId',
+            message: `Particular "${m.particularAlias}" is mapped to a different category`,
+          },
+        ])
+      }
+      await validateCategoryMappingPair(m.categoryId, m.subCategoryId)
+      existingSubCategoryAliases[subCategoryAliasKey(m.particularAlias, m.alias)] = {
+        categoryId: m.categoryId,
+        subCategoryId: m.subCategoryId,
+      }
+      if (!existingCategoryAliases[particularKey]) {
+        existingCategoryAliases[particularKey] = m.categoryId
+      }
+    }
+
+    const unresolvedCategories = (mapping.unresolvedCategories as Array<{ alias: string }>) ?? []
+    const mappedCategoryKeys = new Set(
+      (body.categoryMappings ?? []).map((m) => normAlias(m.alias)),
+    )
+    const remainingCategories = unresolvedCategories.filter(
+      (u) => !mappedCategoryKeys.has(normAlias(String(u.alias))),
+    )
+
+    const unresolvedSubCategories =
+      (mapping.unresolvedSubCategories as Array<{ particularAlias: string; alias: string }>) ?? []
+    const mappedSubKeys = new Set(
+      (body.subCategoryMappings ?? []).map((m) =>
+        subCategoryAliasKey(m.particularAlias, m.alias),
+      ),
+    )
+    const remainingSubCategories = unresolvedSubCategories.filter(
+      (u) => !mappedSubKeys.has(subCategoryAliasKey(u.particularAlias, u.alias)),
+    )
+
+    const remainingCount = remainingCategories.length + remainingSubCategories.length
+    await importJobRepository.update(jobId, {
+      mapping: {
+        ...mapping,
+        categoryAliases: existingCategoryAliases,
+        subCategoryAliases: existingSubCategoryAliases,
+        unresolvedCategories: remainingCategories,
+        unresolvedSubCategories: remainingSubCategories,
+      } as unknown as Prisma.InputJsonValue,
+      lastError:
+        remainingCount > 0 ? `${remainingCount} category value(s) still need mapping` : null,
+    })
+
+    await logActivity({
+      req,
+      category: 'user',
+      action: 'import.bank_entries.resolve_categories',
+      module: 'import',
+      resourceType: 'ImportJob',
+      resourceId: jobId,
+      message: `Resolved ${(body.categoryMappings ?? []).length} category value(s) and ${(body.subCategoryMappings ?? []).length} sub category value(s)`,
+    })
+
+    return this.getUnresolvedCategories(jobId, userId)
   }
 
   async resume(jobId: string, userId: string, req: Request) {
@@ -328,7 +470,11 @@ export class BankEntryImportService {
     if (job.createdById && job.createdById !== userId) {
       throw new NotFoundError('Import job not found')
     }
-    if (job.status !== 'needs_bank_mapping' && job.status !== 'needs_master_mapping') {
+    if (
+      job.status !== 'needs_bank_mapping' &&
+      job.status !== 'needs_master_mapping' &&
+      job.status !== 'needs_category_mapping'
+    ) {
       throw new ConflictError('Job cannot be resumed in current status', { status: job.status })
     }
 
@@ -345,9 +491,31 @@ export class BankEntryImportService {
       const mapping = (job.mapping ?? {}) as Record<string, unknown>
       const remainingVendors = (mapping.unresolvedVendors as unknown[]) ?? []
       const remainingSecondary = (mapping.unresolvedSecondarySites as unknown[]) ?? []
-      if (remainingVendors.length > 0 || remainingSecondary.length > 0) {
-        throw new ValidationAppError('Unresolved Party Names or secondary sites remain', [
-          { field: 'mappings', message: 'Map all Party Names and secondary sites before resume' },
+      const remainingInvestors = (mapping.unresolvedInvestors as unknown[]) ?? []
+      if (
+        remainingVendors.length > 0 ||
+        remainingSecondary.length > 0 ||
+        remainingInvestors.length > 0
+      ) {
+        throw new ValidationAppError('Unresolved Party Names, secondary sites, or investors remain', [
+          {
+            field: 'mappings',
+            message: 'Map all Party Names, secondary sites, and investors before resume',
+          },
+        ])
+      }
+    }
+
+    if (job.status === 'needs_category_mapping') {
+      const mapping = (job.mapping ?? {}) as Record<string, unknown>
+      const remainingCategories = (mapping.unresolvedCategories as unknown[]) ?? []
+      const remainingSubCategories = (mapping.unresolvedSubCategories as unknown[]) ?? []
+      if (remainingCategories.length > 0 || remainingSubCategories.length > 0) {
+        throw new ValidationAppError('Unresolved Expense Category or Sub Category values remain', [
+          {
+            field: 'mappings',
+            message: 'Map all Expense Category and Sub Category values before resume',
+          },
         ])
       }
     }
@@ -386,7 +554,15 @@ export class BankEntryImportService {
     if (job.createdById && job.createdById !== userId) {
       throw new NotFoundError('Import job not found')
     }
-    if (!['queued', 'processing', 'needs_bank_mapping', 'needs_master_mapping'].includes(job.status)) {
+    if (
+      ![
+        'queued',
+        'processing',
+        'needs_bank_mapping',
+        'needs_master_mapping',
+        'needs_category_mapping',
+      ].includes(job.status)
+    ) {
       throw new ConflictError('Import job cannot be cancelled in current status', {
         status: job.status,
       })
@@ -423,18 +599,39 @@ export class BankEntryImportService {
       })
     }
 
-    await prisma.importJobRow.deleteMany({ where: { jobId } })
+    const failedExcelRows = shouldUseFailedOnlyRetry(job.status, body.mode)
+      ? uniquePositiveInts(
+          (await importJobRepository.listFailedExcelRows(jobId)).map((r) => r.excelRow),
+        )
+      : []
+    const failedOnly = failedExcelRows.length > 0
+    const retryMode = failedOnly ? 'failed_only' : 'full'
+
+    if (failedOnly) {
+      await importJobRepository.deleteRowsForExcelRows(jobId, failedExcelRows)
+    } else {
+      await importJobRepository.deleteAllRows(jobId)
+    }
+
+    const mapping = failedOnly
+      ? withRetryExcelRows(job.mapping, failedExcelRows)
+      : withoutRetryExcelRows(job.mapping)
 
     const updated = await importJobRepository.update(jobId, {
       status: 'queued',
-      processedRows: 0,
-      successCount: 0,
-      failedCount: 0,
-      skippedCount: 0,
-      percent: 0,
+      ...(failedOnly
+        ? { failedCount: 0 }
+        : {
+            processedRows: 0,
+            successCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            percent: 0,
+            startedAt: null,
+          }),
+      mapping: mapping as Prisma.InputJsonValue,
       lastError: null,
       completedAt: null,
-      startedAt: null,
       unresolvedBanks: [],
     })
 
@@ -442,10 +639,11 @@ export class BankEntryImportService {
       jobId,
       resource: BANK_ENTRY_IMPORT_RESOURCE,
       retry: true,
-      mode: body.mode,
+      mode: retryMode,
+      ...(failedOnly ? { retryExcelRows: failedExcelRows } : {}),
     })
 
-    logger.info({ jobId, mode: body.mode }, 'Bank entry import retry queued')
+    logger.info({ jobId, mode: retryMode, retryExcelRows: failedExcelRows }, 'Bank entry import retry queued')
     await logActivity({
       req,
       category: 'user',
@@ -453,7 +651,7 @@ export class BankEntryImportService {
       module: 'import',
       resourceType: 'ImportJob',
       resourceId: jobId,
-      message: `Retry bank entry import ${jobId} (${body.mode})`,
+      message: `Retry bank entry import ${jobId} (${retryMode})`,
     })
 
     const full = await importJobRepository.findById(jobId)
@@ -473,18 +671,7 @@ export class BankEntryImportService {
       throw new NotFoundError('Import job not found')
     }
 
-    if (job.logFileId) {
-      const file = await storedFileRepository.findById(job.logFileId)
-      if (file) {
-        const buffer = await localStorageProvider.getBuffer(file.storageKey)
-        return {
-          buffer,
-          contentType: file.mimeType,
-          filename: file.originalName || 'bank-entry-import-log.xlsx',
-        }
-      }
-    }
-
+    // Always rebuild so opening-balance rows are omitted from the Failed sheet
     const rows = await importJobRepository.listAllRows(jobId)
     return buildCombinedImportLogFromRows(rows)
   }

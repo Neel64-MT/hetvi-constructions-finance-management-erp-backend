@@ -58,6 +58,13 @@ const KNOWN_HEADER_TOKENS = new Set([
   'name',
   'district',
   'district name',
+  'site',
+  'site name',
+  'secondary site',
+  'secondary site name',
+  'reference site name',
+  'main site',
+  'main site name',
   'status',
 ])
 

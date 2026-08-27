@@ -29,8 +29,6 @@ export const PERMISSIONS = {
   IMPORT_EXECUTE: 'import:execute',
   NOTIFICATIONS_READ: 'notifications:read',
   NOTIFICATIONS_WRITE: 'notifications:write',
-  AUDIT_READ: 'audit:read',
-  ACTIVITY_READ: 'activity:read',
   SEARCH_READ: 'search:read',
   DIAGNOSTICS_READ: 'diagnostics:read',
 } as const

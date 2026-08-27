@@ -64,38 +64,6 @@ export const globalSearchQuerySchema = z.object({
 
 export type GlobalSearchQuery = z.infer<typeof globalSearchQuerySchema>
 
-export const listAuditLogsQuerySchema = createListQuerySchema({
-  sortFields: ['createdAt', 'action'],
-  defaultSort: 'createdAt',
-  defaultSortOrder: 'desc',
-  filters: [
-    { name: 'actorUserId', schema: z.string().uuid().optional() },
-    { name: 'action', schema: z.string().trim().max(128).optional() },
-    { name: 'resourceType', schema: z.string().trim().max(128).optional() },
-    { name: 'resourceId', schema: z.string().uuid().optional() },
-    { name: 'fromDate', schema: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() },
-    { name: 'toDate', schema: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() },
-  ],
-})
-
-export type ListAuditLogsQuery = z.infer<typeof listAuditLogsQuerySchema>
-
-export const listActivityLogsQuerySchema = createListQuerySchema({
-  sortFields: ['createdAt', 'action'],
-  defaultSort: 'createdAt',
-  defaultSortOrder: 'desc',
-  filters: [
-    { name: 'category', schema: z.enum(['user', 'api', 'system']).optional() },
-    { name: 'actorUserId', schema: z.string().uuid().optional() },
-    { name: 'action', schema: z.string().trim().max(128).optional() },
-    { name: 'module', schema: z.string().trim().max(64).optional() },
-    { name: 'fromDate', schema: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() },
-    { name: 'toDate', schema: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() },
-  ],
-})
-
-export type ListActivityLogsQuery = z.infer<typeof listActivityLogsQuerySchema>
-
 export const listNotificationsQuerySchema = createListQuerySchema({
   sortFields: ['createdAt'],
   defaultSort: 'createdAt',

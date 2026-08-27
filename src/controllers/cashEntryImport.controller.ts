@@ -91,10 +91,21 @@ export const createCashImportVendor = asyncHandler(async (req: Request, res: Res
   sendSuccess(res, data, 'Vendor created', HTTP_STATUS.CREATED, String(getRequestId(req)))
 })
 
+export const listCashImportVendors = asyncHandler(async (req: Request, res: Response) => {
+  const data = await cashEntryImportService.listVendorsForMapping()
+  sendSuccess(res, data, 'OK', HTTP_STATUS.OK, String(getRequestId(req)))
+})
+
 export const createCashImportEmployee = asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as CreateCashMasterBody
   const data = await cashEntryImportService.createEmployeeMaster(body)
   sendSuccess(res, data, 'Employee created', HTTP_STATUS.CREATED, String(getRequestId(req)))
+})
+
+export const createCashImportInvestor = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as CreateCashMasterBody
+  const data = await cashEntryImportService.createInvestorMaster(body)
+  sendSuccess(res, data, 'Investor created', HTTP_STATUS.CREATED, String(getRequestId(req)))
 })
 
 export const cancelCashEntryImportJob = asyncHandler(async (req: Request, res: Response) => {

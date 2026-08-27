@@ -16,6 +16,156 @@ type SeedPermission = {
   code: string
 }
 
+/** Sample admin when SEED_ADMIN_* env vars are unset. */
+const DEFAULT_SEED_ADMIN_EMAIL = 'admin@mailinator.com'
+const DEFAULT_SEED_ADMIN_PASSWORD = '#Admin@123'
+const DEFAULT_SEED_ADMIN_NAME = 'Admin'
+
+/** Extra sample users (always seeded; not overridable by env). */
+const SEED_USERS: {
+  email: string
+  password: string
+  name: string
+  roleCode: typeof ROLE_CODES.ADMIN | typeof ROLE_CODES.USER
+}[] = [
+  {
+    email: 'user@mailinator.com',
+    password: '#User@123',
+    name: 'User',
+    roleCode: ROLE_CODES.USER,
+  },
+]
+
+const SEED_DISTRICTS = [
+  'Aurangabad', 'Beed', 'Jalna', 'Latur', 'Osmanabad', 'Nanded', 'Parbhani', 'Hingoli',
+  'Ahmednagar', 'Nashik', 'Dhule', 'Jalgaon', 'Buldhana', 'Akola', 'Amravati', 'Solapur',
+  'Pune', 'Nagpur',
+] as const
+
+const SEED_EXPENSE_CATEGORIES = ['Work', 'Salary', 'Light Bill', 'House Rent'] as const
+
+const SEED_EXPENSE_SUB_CATEGORIES: {
+  name: string
+  categoryName: (typeof SEED_EXPENSE_CATEGORIES)[number]
+}[] = [
+  { name: 'Sub Work - Laying', categoryName: 'Work' },
+  { name: 'Sub Work - Digging', categoryName: 'Work' },
+  { name: 'Staff Salary', categoryName: 'Salary' },
+  { name: 'Camp House Rent', categoryName: 'House Rent' },
+  { name: 'Store House Rent', categoryName: 'House Rent' },
+]
+
+const SEED_VENDORS = [
+  'Shivaji Constructions',
+  'Bharat Electricals',
+  'Maharashtra Cement Depot',
+] as const
+
+async function upsertDistrict(client: PrismaClient, name: string) {
+  const existing = await client.district.findFirst({
+    where: { name: { equals: name, mode: 'insensitive' } },
+    orderBy: { deletedAt: 'asc' },
+  })
+  if (existing) {
+    return client.district.update({
+      where: { id: existing.id },
+      data: { status: 'active', deletedAt: null },
+    })
+  }
+  return client.district.create({
+    data: { name, status: 'active' },
+  })
+}
+
+async function upsertCategory(client: PrismaClient, name: string) {
+  const existing = await client.category.findFirst({
+    where: { name: { equals: name, mode: 'insensitive' } },
+    orderBy: { deletedAt: 'asc' },
+  })
+  if (existing) {
+    return client.category.update({
+      where: { id: existing.id },
+      data: { status: 'active', deletedAt: null },
+    })
+  }
+  return client.category.create({
+    data: { name, status: 'active' },
+  })
+}
+
+async function upsertSubCategory(client: PrismaClient, name: string, categoryId: string) {
+  const existing = await client.subCategory.findFirst({
+    where: {
+      categoryId,
+      name: { equals: name, mode: 'insensitive' },
+    },
+    orderBy: { deletedAt: 'asc' },
+  })
+  if (existing) {
+    return client.subCategory.update({
+      where: { id: existing.id },
+      data: { status: 'active', deletedAt: null },
+    })
+  }
+  return client.subCategory.create({
+    data: { name, categoryId, status: 'active' },
+  })
+}
+
+async function upsertVendor(client: PrismaClient, name: string) {
+  const existing = await client.vendor.findFirst({
+    where: { name: { equals: name, mode: 'insensitive' } },
+    orderBy: { deletedAt: 'asc' },
+  })
+  if (existing) {
+    return client.vendor.update({
+      where: { id: existing.id },
+      data: { status: 'active', deletedAt: null },
+    })
+  }
+  return client.vendor.create({
+    data: { name, status: 'active' },
+  })
+}
+
+async function upsertSeedUser(
+  client: PrismaClient,
+  input: { email: string; password: string; name: string; roleId: string },
+) {
+  const email = input.email.trim().toLowerCase()
+  const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id })
+  const existing = await client.user.findFirst({
+    where: { email, deletedAt: null },
+  })
+  const user = existing
+    ? await client.user.update({
+        where: { id: existing.id },
+        data: {
+          passwordHash,
+          name: input.name,
+          isActive: true,
+          emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
+        },
+      })
+    : await client.user.create({
+        data: {
+          email,
+          name: input.name,
+          passwordHash,
+          isActive: true,
+          emailVerifiedAt: new Date(),
+        },
+      })
+
+  await client.userRole.upsert({
+    where: { userId_roleId: { userId: user.id, roleId: input.roleId } },
+    create: { userId: user.id, roleId: input.roleId },
+    update: {},
+  })
+
+  return user
+}
+
 export async function runSeed(client: PrismaClient): Promise<void> {
   const permissions = [
     {
@@ -139,18 +289,6 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       description: 'Send and manage notifications',
     },
     {
-      code: PERMISSIONS.AUDIT_READ,
-      name: 'Read audit trail',
-      module: 'audit',
-      description: 'View audit logs',
-    },
-    {
-      code: PERMISSIONS.ACTIVITY_READ,
-      name: 'Read activity logs',
-      module: 'activity',
-      description: 'View activity logs',
-    },
-    {
       code: PERMISSIONS.SEARCH_READ,
       name: 'Global search',
       module: 'search',
@@ -209,7 +347,7 @@ export async function runSeed(client: PrismaClient): Promise<void> {
 
   // User role: same create/update rights as Admin on pages shown in the User nav
   // (Dashboard, Bank/Cash, Bills, Masters, Investors, Loans, Settings, Files/Export/Import).
-  // Admin-only (not granted): auth:manage, audit:read, activity:read, diagnostics:read.
+  // Admin-only (not granted): auth:manage, diagnostics:read.
   const userPermCodes = [
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.SETTINGS_WRITE,
@@ -293,32 +431,57 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     })
   }
 
-  const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase()
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD
-  if (adminEmail && adminPassword) {
-    const passwordHash = await argon2.hash(adminPassword, { type: argon2.argon2id })
-    const existing = await client.user.findFirst({
-      where: { email: adminEmail, deletedAt: null },
-    })
-    const adminUser = existing
-      ? await client.user.update({
-          where: { id: existing.id },
-          data: { passwordHash, name: 'Administrator', isActive: true },
-        })
-      : await client.user.create({
-          data: {
-            email: adminEmail,
-            name: 'Administrator',
-            passwordHash,
-            isActive: true,
-            emailVerifiedAt: new Date(),
-          },
-        })
+  // ---- Sample masters (backend-owned; not imported from frontend) -----------
 
-    await client.userRole.upsert({
-      where: { userId_roleId: { userId: adminUser.id, roleId: adminRole.id } },
-      create: { userId: adminUser.id, roleId: adminRole.id },
-      update: {},
+  for (const name of SEED_DISTRICTS) {
+    await upsertDistrict(client, name)
+  }
+
+  const categoryByName = new Map<string, string>()
+  for (const name of SEED_EXPENSE_CATEGORIES) {
+    const row = await upsertCategory(client, name)
+    categoryByName.set(name, row.id)
+  }
+
+  for (const sub of SEED_EXPENSE_SUB_CATEGORIES) {
+    const categoryId = categoryByName.get(sub.categoryName)
+    if (!categoryId) throw new Error(`Seed category missing: ${sub.categoryName}`)
+    await upsertSubCategory(client, sub.name, categoryId)
+  }
+
+  for (const name of SEED_VENDORS) {
+    await upsertVendor(client, name)
+  }
+
+  // Admin: env override, else mailinator defaults
+  const adminEmail = (
+    process.env.SEED_ADMIN_EMAIL?.trim() || DEFAULT_SEED_ADMIN_EMAIL
+  ).toLowerCase()
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || DEFAULT_SEED_ADMIN_PASSWORD
+  const adminName = process.env.SEED_ADMIN_EMAIL?.trim()
+    ? 'Administrator'
+    : DEFAULT_SEED_ADMIN_NAME
+
+  await upsertSeedUser(client, {
+    email: adminEmail,
+    password: adminPassword,
+    name: adminName,
+    roleId: adminRole.id,
+  })
+
+  const roleIdByCode = {
+    [ROLE_CODES.ADMIN]: adminRole.id,
+    [ROLE_CODES.USER]: userRole.id,
+  } as const
+
+  for (const u of SEED_USERS) {
+    // Skip if env pointed admin at the same email
+    if (u.email.toLowerCase() === adminEmail) continue
+    await upsertSeedUser(client, {
+      email: u.email,
+      password: u.password,
+      name: u.name,
+      roleId: roleIdByCode[u.roleCode],
     })
   }
 }

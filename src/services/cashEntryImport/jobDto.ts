@@ -18,6 +18,7 @@ function parseUnresolvedMasters(raw: unknown): UnresolvedMastersBundle {
     secondarySites: Array.isArray(o.secondarySites) ? o.secondarySites : [],
     vendors: Array.isArray(o.vendors) ? o.vendors : [],
     employees: Array.isArray(o.employees) ? o.employees : [],
+    investors: Array.isArray(o.investors) ? o.investors : [],
   }
 }
 

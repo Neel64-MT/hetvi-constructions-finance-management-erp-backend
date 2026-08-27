@@ -1,14 +1,20 @@
 import {
   isCashWithdrawalRow,
   normalizeCapexOpex,
+  isEmptyAmountCell,
+  normalizePlaceholderCell,
   parsePositiveAmount,
   parseSheet1Date,
 } from './sheet1Helpers.js'
 import { mapRawToSheet1 } from './mapping.js'
 import {
+  BANK_IMPORT_TYPE_INVESTMENT,
+  BANK_IMPORT_TYPE_INVESTOR,
   BANK_IMPORT_TYPE_LOAN,
   BANK_IMPORT_TYPE_SECONDARY,
+  BANK_IMPORT_TYPE_SITE,
   BANK_IMPORT_TYPE_TRF,
+  BANK_IMPORT_TYPE_UPAD,
   DEFAULT_CASH_SKIP_KEYWORDS,
 } from './types.js'
 import type {
@@ -17,16 +23,39 @@ import type {
   UnresolvedBankAlias,
   UnresolvedVendorAlias,
   UnresolvedSecondarySiteAlias,
+  UnresolvedCategoryAlias,
+  UnresolvedSubCategoryAlias,
+  UnresolvedInvestorAlias,
+  CategoryAliasMap,
+  SubCategoryAliasMap,
   ValidatedBankRow,
+  ValidatedInvestmentImportRow,
   ValidatedLoanRow,
   ValidatedSecondaryRow,
   ValidatedTrfRow,
   ValidatedImportRow,
 } from './types.js'
 import type { VendorLookupMaps } from '../billImport/agencyResolve.js'
-import { isPartyMasterResolved, resolvePartyResolution } from '../billImport/agencyResolve.js'
+import { isPartyMasterResolved, resolveLoanPartyResolution, resolvePartyResolution } from '../billImport/agencyResolve.js'
+import {
+  matchActiveLoanForRepayment,
+  type ActiveLoanLookup,
+} from './loanImport.js'
+import {
+  bumpCategoryUnresolved,
+  bumpSubCategoryUnresolved,
+  resolveExpenseCategoryIds,
+  splitDetailsSubAliases,
+} from './categoryResolve.js'
+import {
+  bumpInvestorUnresolved,
+  resolveInvestorId,
+  type InvestorAliasMap,
+} from './investorResolve.js'
+import { resolveImportPartyKey } from '../common/import/importEntityKey.js'
 
 export type RowOutcome =
+  | { kind: 'ignore'; excelRow: number }
   | { kind: 'skip'; excelRow: number; reason: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
   | { kind: 'fail'; excelRow: number; reason: string; field?: string; raw: Record<string, string>; mapped: Sheet1MappedRow }
   | { kind: 'ok'; value: ValidatedImportRow; mapped: Sheet1MappedRow }
@@ -37,20 +66,18 @@ export type MasterLookupMaps = {
   banksByName: Map<string, { id: string; name: string; status: string }>
   aliasesByName: Map<string, string> // alias lower -> bankId
   vendorMaps: VendorLookupMaps
+  /** Main sites by lowercased name (parentSiteId null) */
+  sitesByName: Map<string, { id: string; name: string }>
   /** Unique secondary-site name → parent main site */
   secondarySitesByName: Map<string, { id: string; siteId: string; mainSiteName: string }>
   secondarySitesById: Map<string, { id: string; siteId: string; mainSiteName: string }>
+  /** Active loans for Party Name auto-link to repayments */
+  activeLoans: ActiveLoanLookup[]
+  investorsByName: Map<string, { id: string; name: string }>
 }
 
 function norm(s: string): string {
   return s.trim().toLowerCase()
-}
-
-/** Treat a cell value as non-empty only if it's non-blank and non-zero. */
-function hasAmount(raw: string): boolean {
-  const v = raw.trim()
-  if (!v || v === '0' || v === '0.0' || v === '0.00') return false
-  return true
 }
 
 /** Opening balance or summary rows have no date and a special party like "Opening". */
@@ -138,6 +165,16 @@ function bumpSecondaryUnresolved(
   map.set(key, cur)
 }
 
+export function isInvestmentCapitalExcelRow(mapped: Sheet1MappedRow): boolean {
+  const t = norm(mapped.rowType)
+  return t === BANK_IMPORT_TYPE_INVESTMENT || t === BANK_IMPORT_TYPE_INVESTOR
+}
+
+export function isUpadExcelRow(mapped: Sheet1MappedRow): boolean {
+  const t = norm(mapped.rowType)
+  return t === BANK_IMPORT_TYPE_UPAD || t === 'upda'
+}
+
 /**
  * Classify one raw row from the Bank Payment Register.
  * Returns skip / fail / ok where ok carries a typed ValidatedImportRow.
@@ -152,17 +189,27 @@ export function classifySheet1Row(
   unresolvedBankMap: Map<string, UnresolvedBankAlias> = new Map(),
   unresolvedVendorMap: Map<string, UnresolvedVendorAlias> = new Map(),
   unresolvedSecondaryMap: Map<string, UnresolvedSecondarySiteAlias> = new Map(),
+  unresolvedCategoryMap: Map<string, UnresolvedCategoryAlias> = new Map(),
+  unresolvedSubCategoryMap: Map<string, UnresolvedSubCategoryAlias> = new Map(),
+  categoryAliases: CategoryAliasMap = {},
+  subCategoryAliases: SubCategoryAliasMap = {},
+  unresolvedInvestorMap: Map<string, UnresolvedInvestorAlias> = new Map(),
+  investorAliases: InvestorAliasMap = {},
 ): RowOutcome {
   const mapped = mapRawToSheet1(raw)
 
-  // Skip Opening / summary rows
+  // Opening / summary rows are ignored (not counted or written to the import log)
   if (isOpeningRow(mapped)) {
-    return { kind: 'skip', excelRow: raw.excelRow, reason: 'OPENING: balance row skipped', raw: raw.cells, mapped }
+    return { kind: 'ignore', excelRow: raw.excelRow }
   }
 
-  // Skip cash-withdrawal-like rows (except TRF which has a real party)
+  // Skip cash-withdrawal-like rows (except TRF / Investment / UPAD)
   const rowTypeLower = norm(mapped.rowType)
-  if (rowTypeLower !== BANK_IMPORT_TYPE_TRF) {
+  if (
+    rowTypeLower !== BANK_IMPORT_TYPE_TRF &&
+    !isInvestmentCapitalExcelRow(mapped) &&
+    !isUpadExcelRow(mapped)
+  ) {
     const cash = shouldSkipCashSheet1(mapped)
     if (cash) {
       return { kind: 'skip', excelRow: raw.excelRow, reason: cash, raw: raw.cells, mapped }
@@ -193,8 +240,12 @@ export function classifySheet1Row(
     }
   }
 
-  // --- Bank Type required (all rows including TRF and Secondary) ---
-  if (!mapped.bankType) {
+  // --- Bank Type required (all rows except Investment/UPAD which post to Cash only) ---
+  if (
+    !mapped.bankType &&
+    !isInvestmentCapitalExcelRow(mapped) &&
+    !isUpadExcelRow(mapped)
+  ) {
     return {
       kind: 'fail',
       excelRow: raw.excelRow,
@@ -205,9 +256,9 @@ export function classifySheet1Row(
     }
   }
 
-  // Treat 0 as empty (real file fills 0 on the unused side)
-  const hasIncome = hasAmount(mapped.incomeRaw)
-  const hasExpense = hasAmount(mapped.expenseRaw)
+  // Treat blank, 0, and "-" as empty on the unused side
+  const hasIncome = !isEmptyAmountCell(mapped.incomeRaw)
+  const hasExpense = !isEmptyAmountCell(mapped.expenseRaw)
 
   if (hasIncome && hasExpense) {
     return {
@@ -248,6 +299,86 @@ export function classifySheet1Row(
       raw: raw.cells,
       mapped,
     }
+  }
+
+  // ---- Investment / Investor / UPAD (Investment module + Bank ledger) ----
+  if (isInvestmentCapitalExcelRow(mapped) || isUpadExcelRow(mapped)) {
+    const isUpad = isUpadExcelRow(mapped)
+    if (isUpad && operation !== 'expense') {
+      return {
+        kind: 'fail',
+        excelRow: raw.excelRow,
+        reason: 'UPAD row must have an Expense amount',
+        field: 'amount',
+        raw: raw.cells,
+        mapped,
+      }
+    }
+
+    const entityKey = resolveImportPartyKey({
+      siteName: mapped.siteName,
+      contractor: mapped.contractor,
+      partyName: mapped.partyName,
+    })
+    if (!entityKey) {
+      return {
+        kind: 'fail',
+        excelRow: raw.excelRow,
+        reason: 'Site Name, Contractor, or Party Name is required for Investment/Investor',
+        field: 'siteName',
+        raw: raw.cells,
+        mapped,
+      }
+    }
+
+    const invDup = `investment|${date}|${norm(entityKey)}|${amount}|${operation}|${isUpad ? 'upad' : 'investment'}|${norm(mapped.bankType)}`
+    if (fileDupKeys.has(invDup)) {
+      return {
+        kind: 'skip',
+        excelRow: raw.excelRow,
+        reason: 'Duplicate Investment/UPAD in file',
+        raw: raw.cells,
+        mapped,
+      }
+    }
+    fileDupKeys.add(invDup)
+
+    const bankId = resolveBank(mapped.bankType, masters)
+    if (!bankId) {
+      bumpBankUnresolved(unresolvedBankMap, mapped.bankType, raw.excelRow)
+    }
+
+    const investorId = resolveInvestorId(
+      entityKey,
+      masters.investorsByName ?? new Map(),
+      investorAliases,
+    )
+    if (!investorId) {
+      bumpInvestorUnresolved(unresolvedInvestorMap, entityKey, raw.excelRow)
+    }
+
+    const notes = normalizePlaceholderCell(mapped.detailsT)
+      ? `Subtitle: ${normalizePlaceholderCell(mapped.detailsT)}`
+      : undefined
+    const value: ValidatedInvestmentImportRow = {
+      kind: 'investment',
+      excelRow: raw.excelRow,
+      srNo: mapped.srNo,
+      date,
+      title: mapped.partyName.slice(0, 512),
+      operation,
+      amount,
+      investorId,
+      partyAlias: entityKey,
+      isUpad,
+      fundingMode: 'bank',
+      bankType: mapped.bankType,
+      bankId,
+      reference: mapped.ref || undefined,
+      notes: notes?.slice(0, 4000),
+      raw: raw.cells,
+    }
+    return { kind: 'ok', value, mapped }
   }
 
   const bankId = resolveBank(mapped.bankType, masters)
@@ -307,11 +438,13 @@ export function classifySheet1Row(
 
     let secondarySiteId: string | undefined
     let mainSiteName: string | undefined
+    let siteId: string | undefined
     if (mapped.siteName.trim()) {
       const ss = masters.secondarySitesByName.get(norm(mapped.siteName))
       if (ss) {
         secondarySiteId = ss.id
         mainSiteName = ss.mainSiteName
+        siteId = ss.siteId
       } else {
         bumpSecondaryUnresolved(unresolvedSecondaryMap, mapped.siteName, raw.excelRow)
       }
@@ -330,6 +463,7 @@ export function classifySheet1Row(
       agencyId: party.agencyId,
       siteName: mapped.siteName,
       secondarySiteId,
+      siteId,
       mainSiteName,
       particular: mapped.particular,
       detailsT: mapped.detailsT,
@@ -340,15 +474,35 @@ export function classifySheet1Row(
 
   // ---- Loan rows ----
   if (rowTypeLower === BANK_IMPORT_TYPE_LOAN) {
-    const dupKey = `loan|${date}|${norm(mapped.partyName)}|${amount}|${norm(mapped.bankType)}|${operation}`
+    const entityKey = resolveImportPartyKey({
+      siteName: mapped.siteName,
+      contractor: mapped.contractor,
+      partyName: mapped.partyName,
+    })
+    // Prefer Party Name for loan title when Site is a Type placeholder (e.g. "Loan")
+    // and Contractor is unrelated (e.g. "Hetvi" while Party is "Sera Investment").
+    const loanTitle = (mapped.partyName.trim() || entityKey).slice(0, 512)
+    if (!loanTitle) {
+      return {
+        kind: 'fail',
+        excelRow: raw.excelRow,
+        reason: 'Site Name, Contractor, or Party Name is required for Loan',
+        field: 'siteName',
+        raw: raw.cells,
+        mapped,
+      }
+    }
+
+    const dupKey = `loan|${date}|${norm(loanTitle)}|${amount}|${norm(mapped.bankType)}|${operation}`
     if (fileDupKeys.has(dupKey)) {
       return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate Loan in file', raw: raw.cells, mapped }
     }
     fileDupKeys.add(dupKey)
 
-    const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
-    if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
-      bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
+    const partyLookup = mapped.partyName.trim() || loanTitle
+    const party = resolveLoanPartyResolution(partyLookup, masters.vendorMaps)
+    if (!party.agencyId && !party.vendorId) {
+      bumpVendorUnresolved(unresolvedVendorMap, partyLookup, raw.excelRow)
     }
 
     const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
@@ -357,11 +511,13 @@ export function classifySheet1Row(
       excelRow: raw.excelRow,
       srNo: mapped.srNo,
       date,
-      title: mapped.partyName.slice(0, 512),
+      title: loanTitle,
+      partyName: mapped.partyName.slice(0, 512),
       operation,
       amount,
       bankType: mapped.bankType,
       bankId,
+      fundingMode: 'bank',
       vendorId: party.vendorId,
       agencyId: party.agencyId,
       reference: mapped.ref || undefined,
@@ -391,15 +547,94 @@ export function classifySheet1Row(
     bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
   }
 
+  // Auto-link: Party matches an active loan and direction is a repayment → Loan register
+  const loanParty = resolveLoanPartyResolution(mapped.partyName, masters.vendorMaps)
+  const loanMatch = matchActiveLoanForRepayment(masters.activeLoans ?? [], {
+    partyName: mapped.partyName,
+    operation,
+    vendorId: loanParty.vendorId,
+    agencyId: loanParty.agencyId,
+  })
+  if (loanMatch) {
+    const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
+    const loanValue: ValidatedLoanRow = {
+      kind: 'loan',
+      excelRow: raw.excelRow,
+      srNo: mapped.srNo,
+      date,
+      title: mapped.partyName.slice(0, 512),
+      partyName: mapped.partyName.slice(0, 512),
+      operation,
+      amount,
+      bankType: mapped.bankType,
+      bankId,
+      fundingMode: 'bank',
+      vendorId: loanParty.vendorId,
+      agencyId: loanParty.agencyId,
+      reference: mapped.ref || undefined,
+      notes: notes?.slice(0, 4000),
+      raw: raw.cells,
+    }
+    return { kind: 'ok', value: loanValue, mapped }
+  }
+
   let categoryId: string | undefined
-  let subCategoryId: string | undefined
-  if (mapped.particular) {
-    const cat = masters.categoriesByName.get(norm(mapped.particular))
+  let subCategoryIds: string[] | undefined
+  if (operation === 'expense') {
+    const particular = normalizePlaceholderCell(mapped.particular)
+    const detailsT = normalizePlaceholderCell(mapped.detailsT)
+    if (particular || detailsT) {
+      const resolved = resolveExpenseCategoryIds(
+        particular,
+        detailsT,
+        masters,
+        categoryAliases,
+        subCategoryAliases,
+      )
+      categoryId = resolved.categoryId
+      subCategoryIds = resolved.subCategoryIds.length ? resolved.subCategoryIds : undefined
+      if (particular && !categoryId) {
+        bumpCategoryUnresolved(unresolvedCategoryMap, particular, raw.excelRow)
+      }
+      for (const detailAlias of resolved.unresolvedDetailAliases) {
+        bumpSubCategoryUnresolved(
+          unresolvedSubCategoryMap,
+          particular,
+          detailAlias,
+          raw.excelRow,
+          categoryId,
+        )
+      }
+    }
+  } else if (normalizePlaceholderCell(mapped.particular)) {
+    const particular = normalizePlaceholderCell(mapped.particular)
+    const detailsT = normalizePlaceholderCell(mapped.detailsT)
+    const cat = masters.categoriesByName.get(norm(particular))
     if (cat) {
       categoryId = cat.id
-      if (mapped.detailsT) {
-        const sub = masters.subCategoriesByKey.get(`${cat.id}::${norm(mapped.detailsT)}`)
-        if (sub) subCategoryId = sub.id
+      const detailAliases = splitDetailsSubAliases(detailsT)
+      const ids: string[] = []
+      for (const detailAlias of detailAliases) {
+        const sub = masters.subCategoriesByKey.get(`${cat.id}::${norm(detailAlias)}`)
+        if (sub && !ids.includes(sub.id)) ids.push(sub.id)
+      }
+      if (ids.length) subCategoryIds = ids
+    }
+  }
+
+  // Site Name → siteId only when Type = Site (Secondary handled in its own branch)
+  let siteId: string | undefined
+  let refSiteId: string | undefined
+  if (rowTypeLower === BANK_IMPORT_TYPE_SITE && mapped.siteName.trim()) {
+    const siteKey = norm(mapped.siteName)
+    const main = masters.sitesByName?.get(siteKey)
+    if (main) {
+      siteId = main.id
+    } else {
+      const ss = masters.secondarySitesByName.get(siteKey)
+      if (ss) {
+        siteId = ss.siteId
+        refSiteId = ss.id
       }
     }
   }
@@ -420,8 +655,10 @@ export function classifySheet1Row(
     bankId,
     vendorId: party.vendorId,
     agencyId: party.agencyId,
+    siteId,
+    refSiteId,
     categoryId,
-    subCategoryId,
+    subCategoryIds,
     reference: reference?.slice(0, 128),
     notes: notes?.slice(0, 4000),
     capexOpex,

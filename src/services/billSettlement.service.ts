@@ -128,7 +128,9 @@ export class BillSettlementService {
             entryClass: 'operating',
             flowType,
             category: categoryId ? { connect: { id: categoryId } } : undefined,
-            subCategory: subCategoryId ? { connect: { id: subCategoryId } } : undefined,
+            entrySubCategories: subCategoryId
+              ? { create: [{ subCategory: { connect: { id: subCategoryId } } }] }
+              : undefined,
             agency: bill.agencyId ? { connect: { id: bill.agencyId } } : undefined,
             district: bill.districtId ? { connect: { id: bill.districtId } } : undefined,
             notes: body.notes?.trim() || null,
@@ -159,7 +161,9 @@ export class BillSettlementService {
             flowType,
             bank: { connect: { id: bankId } },
             category: categoryId ? { connect: { id: categoryId } } : undefined,
-            subCategory: subCategoryId ? { connect: { id: subCategoryId } } : undefined,
+            entrySubCategories: subCategoryId
+              ? { create: [{ subCategory: { connect: { id: subCategoryId } } }] }
+              : undefined,
             agency: bill.agencyId ? { connect: { id: bill.agencyId } } : undefined,
             district: bill.districtId ? { connect: { id: bill.districtId } } : undefined,
             notes: body.notes?.trim() || null,
@@ -292,7 +296,9 @@ export class BillSettlementService {
             entryClass: 'operating',
             flowType,
             category: categoryId ? { connect: { id: categoryId } } : undefined,
-            subCategory: subCategoryId ? { connect: { id: subCategoryId } } : undefined,
+            entrySubCategories: subCategoryId
+              ? { create: [{ subCategory: { connect: { id: subCategoryId } } }] }
+              : undefined,
             agency: bill.agencyId ? { connect: { id: bill.agencyId } } : undefined,
             district: bill.districtId ? { connect: { id: bill.districtId } } : undefined,
             notes: body.notes?.trim() || null,
@@ -323,7 +329,9 @@ export class BillSettlementService {
             flowType,
             bank: { connect: { id: bankId } },
             category: categoryId ? { connect: { id: categoryId } } : undefined,
-            subCategory: subCategoryId ? { connect: { id: subCategoryId } } : undefined,
+            entrySubCategories: subCategoryId
+              ? { create: [{ subCategory: { connect: { id: subCategoryId } } }] }
+              : undefined,
             agency: bill.agencyId ? { connect: { id: bill.agencyId } } : undefined,
             district: bill.districtId ? { connect: { id: bill.districtId } } : undefined,
             notes: body.notes?.trim() || null,
