@@ -10,6 +10,7 @@ export enum AuditAction {
   AUTH_ACCOUNT_LOCKED = 'auth.account_locked',
   AUTH_AUTHORIZATION_DENIED = 'auth.authorization_denied',
   AUTH_TOKEN_REJECTED = 'auth.token_rejected',
+  AUTH_PROFILE_UPDATE = 'auth.profile_update',
   MASTERS_CREATE = 'masters.create',
   MASTERS_UPDATE = 'masters.update',
   MASTERS_DELETE = 'masters.delete',

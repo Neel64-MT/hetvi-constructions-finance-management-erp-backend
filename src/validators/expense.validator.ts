@@ -24,7 +24,7 @@ const expenseBodyBase = z
     paymentSource: paymentSourceSchema,
     bankId: z.string().uuid().optional(),
     categoryId: z.string().uuid().optional(),
-    subCategoryId: z.string().uuid().optional(),
+    subCategoryIds: z.array(z.string().uuid()).max(50).optional(),
     reference: referenceSchema,
     remarks: remarksSchema,
   })

@@ -9,6 +9,7 @@ import {
   refresh,
   resetPassword,
   signup,
+  updateMe,
 } from '../controllers/auth.controller.js'
 import { authenticate, optionalAuthenticate } from '../middleware/authenticate.middleware.js'
 import { requireRoles } from '../middleware/authorize.middleware.js'
@@ -25,6 +26,7 @@ import {
   loginBodySchema,
   resetPasswordBodySchema,
   signupBodySchema,
+  updateMeBodySchema,
 } from '../validators/auth.validator.js'
 
 const router = Router()
@@ -50,6 +52,7 @@ router.post(
 )
 
 router.get('/me', authenticate, me)
+router.patch('/me', authenticate, validate({ body: updateMeBodySchema }), updateMe)
 router.get('/admin/ping', authenticate, requireRoles(ROLE_CODES.ADMIN), adminPing)
 
 export default router

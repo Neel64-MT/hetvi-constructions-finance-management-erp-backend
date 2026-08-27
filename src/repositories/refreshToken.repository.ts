@@ -51,6 +51,17 @@ export class RefreshTokenRepository {
     })
   }
 
+  findById(id: string) {
+    return prisma.refreshToken.findFirst({
+      where: { id },
+      include: {
+        user: {
+          include: { userRoles: { include: { role: true } } },
+        },
+      },
+    })
+  }
+
   revokeById(id: string, replacedByTokenId?: string) {
     return prisma.refreshToken.update({
       where: { id },

@@ -84,7 +84,10 @@ export async function readCashSheet1Workbook(buffer: Buffer): Promise<{
   }
 
   const found = headers.map((h) => normalizeHeader(h))
-  const missing = CASH_SHEET1_HEADERS.filter((expected) => !headerPresent(expected, found))
+  // Type is preferred but optional for older Cash templates without a Type column.
+  const missing = CASH_SHEET1_HEADERS.filter(
+    (expected) => expected !== 'Type' && !headerPresent(expected, found),
+  )
   if (missing.length) {
     throw new ValidationAppError('Sheet1 headers do not match Cash Payment Register format', [
       {

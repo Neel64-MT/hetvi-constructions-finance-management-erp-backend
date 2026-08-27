@@ -108,6 +108,25 @@ export class ImportJobRepository {
       where: { jobId, status: 'failed' },
     })
   }
+
+  deleteAllRows(jobId: string) {
+    return prisma.importJobRow.deleteMany({ where: { jobId } })
+  }
+
+  deleteRowsForExcelRows(jobId: string, excelRows: number[]) {
+    if (!excelRows.length) return Promise.resolve({ count: 0 })
+    return prisma.importJobRow.deleteMany({
+      where: { jobId, excelRow: { in: excelRows } },
+    })
+  }
+
+  listFailedExcelRows(jobId: string) {
+    return prisma.importJobRow.findMany({
+      where: { jobId, status: 'failed' },
+      select: { excelRow: true },
+      orderBy: { excelRow: 'asc' },
+    })
+  }
 }
 
 export const importJobRepository = new ImportJobRepository()

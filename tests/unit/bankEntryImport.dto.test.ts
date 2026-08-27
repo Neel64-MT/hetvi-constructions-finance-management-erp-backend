@@ -78,6 +78,33 @@ describe('mapImportJobDto', () => {
     expect(dto.unresolvedVendors).toHaveLength(1)
   })
 
+  it('flags needs_category_mapping for expense category resume', () => {
+    const dto = mapImportJobDto({
+      ...base,
+      status: 'needs_category_mapping',
+      mapping: {
+        unresolvedCategories: [{ alias: 'Office Expense', rowCount: 3, sampleRows: [4, 5, 6] }],
+        unresolvedSubCategories: [
+          {
+            particularAlias: 'Office Expense',
+            alias: 'Electricity',
+            rowCount: 2,
+            sampleRows: [4, 5],
+          },
+        ],
+      },
+      lastError: '2 category value(s) need mapping',
+      failedCount: 0,
+      skippedCount: 0,
+      successCount: 0,
+    })
+    expect(dto.needsCategoryMapping).toBe(true)
+    expect(dto.canResume).toBe(true)
+    expect(dto.canCancel).toBe(true)
+    expect(dto.unresolvedCategories).toHaveLength(1)
+    expect(dto.unresolvedSubCategories).toHaveLength(1)
+  })
+
   it('marks retry/error report on terminal partial', () => {
     const dto = mapImportJobDto({
       ...base,

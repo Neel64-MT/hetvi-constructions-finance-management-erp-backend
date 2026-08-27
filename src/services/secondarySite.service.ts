@@ -117,9 +117,10 @@ export class SecondarySiteService {
   async remove(id: string, req: Request): Promise<void> {
     const current = await secondarySiteRepository.findById(id)
     if (!current) throw new NotFoundError('Secondary site not found')
-    const refs = await secondarySiteRepository.countCashEntryRefs(id)
-    if (refs > 0) {
-      throw new ConflictError('Secondary site is referenced by cash entries and cannot be deleted')
+    const cashRefs = await secondarySiteRepository.countCashEntryRefs(id)
+    const bankRefs = await secondarySiteRepository.countBankEntryRefs(id)
+    if (cashRefs > 0 || bankRefs > 0) {
+      throw new ConflictError('Secondary site is referenced by register entries and cannot be deleted')
     }
     await secondarySiteRepository.softDelete(id)
     await logMasterAudit(req, AuditAction.MASTERS_DELETE, 'secondary_site', id)

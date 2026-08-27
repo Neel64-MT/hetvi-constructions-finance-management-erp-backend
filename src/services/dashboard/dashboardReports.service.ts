@@ -41,13 +41,15 @@ export interface DashboardBalanceSheetDto {
 
 export const PNL_UNASSIGNED_SITE_ID = '__pnl_unassigned_site__'
 export const PNL_UNASSIGNED_SITE_NAME = 'Unassigned'
-/** Synthetic expense line: bill commission attributed by site name. */
+/** Synthetic expense line: bill commission + ledger commission category. */
 export const PNL_MISCELLANEOUS_ID = '__pnl_miscellaneous__'
-export const PNL_MISCELLANEOUS_NAME = 'Miscellaneous'
+export const PNL_MISCELLANEOUS_NAME = 'Miscellaneous Expense'
 
-/** Synthetic expense line for bill commission (Secondary site costs). */
-export const PNL_COMMISSION_ID = '__pnl_commission__'
-export const PNL_COMMISSION_NAME = 'Commission'
+/** @deprecated Prefer PNL_MISCELLANEOUS_* — bill commission uses the same label. */
+export const PNL_COMMISSION_ID = PNL_MISCELLANEOUS_ID
+export const PNL_COMMISSION_NAME = PNL_MISCELLANEOUS_NAME
+/** Balance Sheet section: investment payouts in the selected date range (not a FA register). */
+export const BS_INVESTMENT_PAYOUTS_TITLE = 'Investment Payouts'
 
 type DateRange = { fromDate: string; toDate: string }
 type SiteRef = { id: string; name: string }
@@ -72,10 +74,17 @@ function operatingLedgerWhere(range: DateRange) {
   }
 }
 
-function operatingPnlWhere(range: DateRange) {
+/**
+ * Operating P&L ledger rows: all income; expenses only when not tied to a Secondary site.
+ * Secondary ledger expense is replaced by Bill Register commission (Miscellaneous Expense).
+ */
+function operatingPnlWhereExcludingSecondaryExpense(range: DateRange) {
   return {
     ...operatingLedgerWhere(range),
-    flowType: { in: ['income' as const, 'expense' as const] },
+    OR: [
+      { flowType: 'income' as const },
+      { flowType: 'expense' as const, refSiteId: null },
+    ],
   }
 }
 
@@ -229,7 +238,7 @@ export class DashboardReportsService {
   }
 
   private async getPnlBySite(range: DateRange): Promise<DashboardPnlDto> {
-    const where = operatingPnlWhere(range)
+    const where = operatingPnlWhereExcludingSecondaryExpense(range)
     const [sites, cashGroups, bankGroups, categories] = await Promise.all([
       prisma.site.findMany({
         where: { deletedAt: null, status: 'active' },
@@ -242,7 +251,7 @@ export class DashboardReportsService {
         _sum: { amount: true },
       }),
       prisma.bankEntry.groupBy({
-        by: ['flowType', 'entryType', 'categoryId'],
+        by: ['siteId', 'flowType', 'entryType', 'categoryId'],
         where,
         _sum: { amount: true },
       }),
@@ -297,9 +306,9 @@ export class DashboardReportsService {
     for (const row of cashGroups) {
       applyRow(row, row.siteId ?? PNL_UNASSIGNED_SITE_ID)
     }
-    // Bank register has no siteId — operating bank income/expense rolls into Unassigned.
+    // Bank/cash expenses with Secondary site excluded by where; income still rolls by siteId.
     for (const row of bankGroups) {
-      applyRow(row, PNL_UNASSIGNED_SITE_ID)
+      applyRow(row, row.siteId ?? PNL_UNASSIGNED_SITE_ID)
     }
 
     for (const [siteKey, amount] of commissionBySite) {
@@ -333,25 +342,24 @@ export class DashboardReportsService {
   }
 
   private async getPnlForSite(range: DateRange, siteId: string): Promise<DashboardPnlDto> {
-    const where: Prisma.CashEntryWhereInput = {
-      ...operatingPnlWhere(range),
-      ...(siteId === PNL_UNASSIGNED_SITE_ID ? { siteId: null } : { siteId }),
+    const siteFilter =
+      siteId === PNL_UNASSIGNED_SITE_ID ? { siteId: null } : { siteId }
+    const ledgerWhere = {
+      ...operatingPnlWhereExcludingSecondaryExpense(range),
+      ...siteFilter,
     }
-    const includeUnassignedBank = siteId === PNL_UNASSIGNED_SITE_ID
 
     const [groups, bankGroups, categories, sites] = await Promise.all([
       prisma.cashEntry.groupBy({
         by: ['categoryId', 'flowType', 'entryType'],
-        where,
+        where: ledgerWhere,
         _sum: { amount: true },
       }),
-      includeUnassignedBank
-        ? prisma.bankEntry.groupBy({
-            by: ['categoryId', 'flowType', 'entryType'],
-            where: operatingPnlWhere(range),
-            _sum: { amount: true },
-          })
-        : Promise.resolve([]),
+      prisma.bankEntry.groupBy({
+        by: ['categoryId', 'flowType', 'entryType'],
+        where: ledgerWhere,
+        _sum: { amount: true },
+      }),
       prisma.category.findMany({
         where: { deletedAt: null },
         select: { id: true, name: true },
@@ -367,7 +375,7 @@ export class DashboardReportsService {
     const expenseTotals = new Map<string, { name: string; value: number }>()
     let totalIncome = 0
     let totalExpense = 0
-    let miscellaneous = 0
+    let miscellaneousExpense = 0
 
     const bucket = (
       map: Map<string, { name: string; value: number }>,
@@ -386,10 +394,9 @@ export class DashboardReportsService {
       const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
       if (row.flowType === 'income' && row.entryType === 'credit') {
         const catName = row.categoryId ? categoryNames.get(row.categoryId) : null
-        // Like the reference sheet, but Commission is not shown under Income —
-        // it is rolled into Expense as Miscellaneous (with bill commission).
+        // Ledger "Commission" category → Miscellaneous Expense (not Income).
         if (isCommissionCategoryName(catName)) {
-          miscellaneous = round2(miscellaneous + amount)
+          miscellaneousExpense = round2(miscellaneousExpense + amount)
           totalExpense += amount
         } else {
           bucket(incomeTotals, row.categoryId, amount, 'Uncategorized Income')
@@ -402,22 +409,14 @@ export class DashboardReportsService {
     }
 
     const billCommission = await billCommissionForSite(range, siteId, sites)
+    miscellaneousExpense = round2(miscellaneousExpense + billCommission)
     totalExpense = round2(totalExpense + billCommission)
 
-    // Cash commission (from commission-category entries) → Miscellaneous
-    if (miscellaneous > 0) {
+    // Bill commission (Secondary) + ledger commission category → Miscellaneous Expense
+    if (miscellaneousExpense > 0) {
       expenseTotals.set(PNL_MISCELLANEOUS_ID, {
         name: PNL_MISCELLANEOUS_NAME,
-        value: miscellaneous,
-      })
-    }
-
-    // Bill commission (Secondary site costs via import) → Commission
-    if (billCommission > 0) {
-      const existing = expenseTotals.get(PNL_COMMISSION_ID)
-      expenseTotals.set(PNL_COMMISSION_ID, {
-        name: PNL_COMMISSION_NAME,
-        value: round2((existing?.value ?? 0) + billCommission),
+        value: miscellaneousExpense,
       })
     }
 
@@ -444,7 +443,7 @@ export class DashboardReportsService {
 
     const [balances, pnl, investors, investments, invTxs, loans, banks, agencies, vendors] =
       await Promise.all([
-        openingBalanceService.getSummary(),
+        openingBalanceService.getSummaryAsOf(range.toDate),
         this.getPnlBySite(range),
         prisma.investor.findMany({
           where: { deletedAt: null, status: 'active' },
@@ -586,7 +585,7 @@ export class DashboardReportsService {
       partyLoans: { title: 'Loan Taken A/c', lines: loansTakenLines, total: partyLoansTotal },
       profit,
       totalLiabilities,
-      fixedAssets: { title: 'Fixed Assets', lines: fixedAssetLines, total: fixedAssetsTotal },
+      fixedAssets: { title: BS_INVESTMENT_PAYOUTS_TITLE, lines: fixedAssetLines, total: fixedAssetsTotal },
       balances: { title: 'Balance', lines: balanceLines, total: balancesTotal },
       loansGiven: { title: 'Loan / Advance', lines: loansGivenLines, total: loansGivenTotal },
       totalAssets,

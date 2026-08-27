@@ -8,11 +8,21 @@ type JobWithRelations = ImportJob & {
 
 const TERMINAL: ImportJobStatus[] = ['completed', 'partial', 'failed', 'cancelled']
 
+const MAPPING_PAUSE_STATUSES: ImportJobStatus[] = [
+  'needs_bank_mapping',
+  'needs_master_mapping',
+  'needs_category_mapping',
+]
+
 export function mapImportJobDto(job: JobWithRelations) {
   const status = job.status
   const terminal = TERMINAL.includes(status)
   const errorReportAvailable =
     Boolean(job.logFileId) || job.failedCount > 0 || job.skippedCount > 0 || job.successCount > 0
+  const mapping =
+    job.mapping && typeof job.mapping === 'object'
+      ? (job.mapping as Record<string, unknown>)
+      : {}
   return {
     jobId: job.id,
     resource: job.resource,
@@ -33,22 +43,21 @@ export function mapImportJobDto(job: JobWithRelations) {
       : { id: job.fileId, originalName: job.fileName },
     logFileId: job.logFileId ?? null,
     unresolvedBanks: (job as { unresolvedBanks?: unknown }).unresolvedBanks ?? [],
-    unresolvedVendors:
-      job.mapping && typeof job.mapping === 'object'
-        ? ((job.mapping as { unresolvedVendors?: unknown }).unresolvedVendors ?? [])
-        : [],
-    unresolvedSecondarySites:
-      job.mapping && typeof job.mapping === 'object'
-        ? ((job.mapping as { unresolvedSecondarySites?: unknown }).unresolvedSecondarySites ?? [])
-        : [],
+    unresolvedVendors: (mapping.unresolvedVendors as unknown[]) ?? [],
+    unresolvedSecondarySites: (mapping.unresolvedSecondarySites as unknown[]) ?? [],
+    unresolvedInvestors: (mapping.unresolvedInvestors as unknown[]) ?? [],
+    unresolvedCategories: (mapping.unresolvedCategories as unknown[]) ?? [],
+    unresolvedSubCategories: (mapping.unresolvedSubCategories as unknown[]) ?? [],
     startedAt: job.startedAt?.toISOString() ?? null,
     completedAt: job.completedAt?.toISOString() ?? null,
     createdAt: job.createdAt.toISOString(),
-    canCancel: ['queued', 'processing', 'needs_bank_mapping', 'needs_master_mapping'].includes(status),
+    canCancel: ['queued', 'processing', ...MAPPING_PAUSE_STATUSES].includes(status),
     canRetry: terminal && (job.failedCount > 0 || status === 'failed' || status === 'cancelled'),
-    canResume: status === 'needs_bank_mapping' || status === 'needs_master_mapping',
+    canResume: MAPPING_PAUSE_STATUSES.includes(status),
     needsBankMapping: status === 'needs_bank_mapping',
     needsVendorMapping: status === 'needs_master_mapping',
-    errorReportAvailable: (terminal || status === 'needs_bank_mapping' || status === 'needs_master_mapping') && errorReportAvailable,
+    needsCategoryMapping: status === 'needs_category_mapping',
+    errorReportAvailable:
+      (terminal || MAPPING_PAUSE_STATUSES.includes(status)) && errorReportAvailable,
   }
 }

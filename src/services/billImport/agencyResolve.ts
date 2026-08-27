@@ -76,8 +76,32 @@ export function resolvePartyResolution(
   return {}
 }
 
+/**
+ * Loan import / New Loan Company: Agency master first, then Vendor (individual).
+ * Returns at most one of agencyId or vendorId — never both.
+ */
+export function resolveLoanPartyResolution(
+  partyName: string,
+  maps: VendorLookupMaps,
+): PartyMasterResolution {
+  const key = norm(partyName)
+  if (!key) return {}
+  const agency = maps.agenciesByName.get(key)
+  if (agency) return { agencyId: agency.id }
+  const aliasId = maps.aliasToVendorId[key]
+  if (aliasId) return { vendorId: aliasId }
+  const vendor = maps.vendorsByName.get(key)
+  if (vendor) return { vendorId: vendor.id }
+  return {}
+}
+
 export function isPartyMasterResolved(partyName: string, maps: VendorLookupMaps): boolean {
   const resolved = resolvePartyResolution(partyName, maps)
+  return Boolean(resolved.vendorId || resolved.agencyId)
+}
+
+export function isLoanPartyMasterResolved(partyName: string, maps: VendorLookupMaps): boolean {
+  const resolved = resolveLoanPartyResolution(partyName, maps)
   return Boolean(resolved.vendorId || resolved.agencyId)
 }
 
@@ -125,6 +149,7 @@ export async function validateActiveVendor(vendorId: string): Promise<void> {
 /**
  * Bills store party on agencyId. When Party is resolved from Vendor master,
  * find or create a matching Agency so the bill FK and party reports keep working.
+ * Reactivates inactive agencies with the same name instead of inserting a duplicate.
  */
 export async function ensureAgencyForVendor(
   vendorId: string,
@@ -140,9 +165,16 @@ export async function ensureAgencyForVendor(
       deletedAt: null,
       name: { equals: vendor.name, mode: 'insensitive' },
     },
-    select: { id: true, districtId: true },
+    select: { id: true, districtId: true, status: true },
+    orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
   })
   if (existing) {
+    if (existing.status !== 'active') {
+      await prisma.agency.update({
+        where: { id: existing.id },
+        data: { status: 'active' },
+      })
+    }
     return { agencyId: existing.id, districtId: existing.districtId, vendorName: vendor.name }
   }
 
@@ -159,24 +191,38 @@ export async function ensureAgencyForVendor(
 /**
  * Bank/bill imports store vendorId on entries. When Party matches Agency master only,
  * find or create a matching Vendor with the same name.
+ * Reactivates inactive vendors with the same name instead of inserting a duplicate.
  */
 export async function ensureVendorForAgency(
   agencyId: string,
 ): Promise<{ vendorId: string; agencyId: string; districtId: string | null; agencyName: string }> {
   const agency = await prisma.agency.findFirst({
-    where: { id: agencyId, deletedAt: null, status: 'active' },
-    select: { id: true, name: true, districtId: true },
+    where: { id: agencyId, deletedAt: null },
+    select: { id: true, name: true, districtId: true, status: true },
   })
   if (!agency) throw new Error('Agency not found or inactive')
+  if (agency.status !== 'active') {
+    await prisma.agency.update({
+      where: { id: agency.id },
+      data: { status: 'active' },
+    })
+  }
 
   const existingVendor = await prisma.vendor.findFirst({
     where: {
       deletedAt: null,
       name: { equals: agency.name, mode: 'insensitive' },
     },
-    select: { id: true },
+    select: { id: true, status: true },
+    orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
   })
   if (existingVendor) {
+    if (existingVendor.status !== 'active') {
+      await prisma.vendor.update({
+        where: { id: existingVendor.id },
+        data: { status: 'active' },
+      })
+    }
     return {
       vendorId: existingVendor.id,
       agencyId: agency.id,
@@ -200,25 +246,91 @@ export async function ensureVendorForAgency(
   }
 }
 
+/**
+ * Ensure Agency + Vendor masters exist for an Excel party name (create or reactivate).
+ * Used by Create-party UI and loan import when name is known but link IDs are missing/stale.
+ */
+export async function ensureImportPartyLinksByName(
+  partyName: string,
+): Promise<{ vendorId: string; agencyId: string; districtId?: string | null }> {
+  const trimmed = partyName.trim()
+  if (!trimmed) throw new Error('Party Name is required')
+
+  let agency = await prisma.agency.findFirst({
+    where: { deletedAt: null, name: { equals: trimmed, mode: 'insensitive' } },
+    select: { id: true, name: true, districtId: true, status: true },
+    orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
+  })
+  if (agency && agency.status !== 'active') {
+    agency = await prisma.agency.update({
+      where: { id: agency.id },
+      data: { status: 'active' },
+      select: { id: true, name: true, districtId: true, status: true },
+    })
+  }
+  if (!agency) {
+    agency = await prisma.agency.create({
+      data: { name: trimmed, status: 'active' },
+      select: { id: true, name: true, districtId: true, status: true },
+    })
+  }
+
+  let vendor = await prisma.vendor.findFirst({
+    where: { deletedAt: null, name: { equals: agency.name, mode: 'insensitive' } },
+    select: { id: true, status: true },
+    orderBy: [{ status: 'asc' }, { createdAt: 'asc' }],
+  })
+  if (vendor && vendor.status !== 'active') {
+    vendor = await prisma.vendor.update({
+      where: { id: vendor.id },
+      data: { status: 'active' },
+      select: { id: true, status: true },
+    })
+  }
+  if (!vendor) {
+    vendor = await prisma.vendor.create({
+      data: { name: agency.name, status: 'active' },
+      select: { id: true, status: true },
+    })
+  }
+
+  return {
+    vendorId: vendor.id,
+    agencyId: agency.id,
+    districtId: agency.districtId,
+  }
+}
+
 /** Resolve vendor/agency ids for bank or bill import rows. */
 export async function resolveImportPartyLinks(
-  item: { vendorId?: string; agencyId?: string },
+  item: { vendorId?: string; agencyId?: string; partyName?: string },
 ): Promise<{ vendorId: string; agencyId: string; districtId?: string | null }> {
   if (item.vendorId) {
-    const agency = await ensureAgencyForVendor(item.vendorId)
-    return {
-      vendorId: item.vendorId,
-      agencyId: agency.agencyId,
-      districtId: agency.districtId,
+    try {
+      const agency = await ensureAgencyForVendor(item.vendorId)
+      return {
+        vendorId: item.vendorId,
+        agencyId: agency.agencyId,
+        districtId: agency.districtId,
+      }
+    } catch (err) {
+      if (!item.partyName?.trim()) throw err
     }
   }
   if (item.agencyId) {
-    const vendor = await ensureVendorForAgency(item.agencyId)
-    return {
-      vendorId: vendor.vendorId,
-      agencyId: vendor.agencyId,
-      districtId: vendor.districtId,
+    try {
+      const vendor = await ensureVendorForAgency(item.agencyId)
+      return {
+        vendorId: vendor.vendorId,
+        agencyId: vendor.agencyId,
+        districtId: vendor.districtId,
+      }
+    } catch (err) {
+      if (!item.partyName?.trim()) throw err
     }
+  }
+  if (item.partyName?.trim()) {
+    return ensureImportPartyLinksByName(item.partyName)
   }
   throw new Error('Party not resolved')
 }

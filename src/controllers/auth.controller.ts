@@ -16,6 +16,7 @@ import type {
   LoginBody,
   ResetPasswordBody,
   SignupBody,
+  UpdateMeBody,
 } from '../validators/auth.validator.js'
 
 function toPublicUser(user: AuthUserResponse): AuthUserResponse {
@@ -99,6 +100,12 @@ export const logoutAll = asyncHandler(async (req: Request, res: Response) => {
 export const me = asyncHandler(async (req: Request, res: Response) => {
   const user = await authService.getMe(req.user!.id)
   sendSuccess(res, toPublicUser(user), 'OK', HTTP_STATUS.OK, getRequestId(req))
+})
+
+export const updateMe = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as UpdateMeBody
+  const user = await authService.updateMe(req.user!.id, body, req)
+  sendSuccess(res, toPublicUser(user), 'Profile updated', HTTP_STATUS.OK, getRequestId(req))
 })
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {

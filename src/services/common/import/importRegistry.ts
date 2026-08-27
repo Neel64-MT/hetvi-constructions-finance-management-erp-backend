@@ -23,21 +23,27 @@ export const districtImportSchema = z.object({
 
 export type DistrictImportRow = z.infer<typeof districtImportSchema>
 
-/** Agency import: Party + optional District (+ optional status). */
+/** Agency import: Party (+ aliases) and optional District. Status is always active. */
 export const agencyImportSchema = z.object({
   party: z.string().trim().min(1).max(255),
-  district: z.string().trim().max(255).optional().default(''),
-  status: z.enum(['active', 'inactive']).default('active'),
+  district: z
+    .union([z.string(), z.null(), z.undefined()])
+    .transform((v) => (v == null ? '' : String(v).trim()))
+    .pipe(z.string().max(255)),
 })
 
-export type AgencyImportRow = z.infer<typeof agencyImportSchema> & { districtId?: string }
+export type AgencyImportRow = z.infer<typeof agencyImportSchema> & { districtId?: string | null }
+
+function normalizeHeaderKey(key: string): string {
+  return key.replace(/\u00a0/g, ' ').trim().toLowerCase().replace(/\s+/g, ' ')
+}
 
 export function normalizeAgencyRawRow(raw: Record<string, string>): Record<string, string> {
   // Excel headers are free-form; normalize by matching lowercase header keys.
   const lowerByHeader: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw)) {
     if (!k) continue
-    lowerByHeader[k.trim().toLowerCase()] = v
+    lowerByHeader[normalizeHeaderKey(k)] = v
   }
 
   const party =
@@ -47,10 +53,15 @@ export function normalizeAgencyRawRow(raw: Record<string, string>): Record<strin
     lowerByHeader['agency name'] ??
     lowerByHeader['name'] ??
     ''
-  const district = lowerByHeader['district'] ?? ''
-  const status = lowerByHeader['status'] ?? 'active'
+  const district =
+    lowerByHeader['district'] ??
+    lowerByHeader['district name'] ??
+    ''
 
-  return { party: String(party).trim(), district: String(district).trim(), status: String(status).trim() || 'active' }
+  return {
+    party: String(party ?? '').trim(),
+    district: String(district ?? '').trim(),
+  }
 }
 
 export function agencyImportDuplicateKey(row: AgencyImportRow): string {
@@ -91,4 +102,73 @@ export function normalizeVendorRawRow(raw: Record<string, string>): Record<strin
 
 export function vendorImportDuplicateKey(row: VendorImportRow): string {
   return row.party.trim().toLowerCase()
+}
+
+/** Site import: Site / Site Name. Status is always active (main sites only). */
+export const siteImportSchema = z.object({
+  site: z.string().trim().min(1).max(255),
+})
+
+export type SiteImportRow = z.infer<typeof siteImportSchema>
+
+export function normalizeSiteRawRow(raw: Record<string, string>): Record<string, string> {
+  const lowerByHeader: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue
+    lowerByHeader[normalizeHeaderKey(k)] = v
+  }
+
+  const site =
+    lowerByHeader['site'] ??
+    lowerByHeader['site name'] ??
+    lowerByHeader['name'] ??
+    ''
+
+  return {
+    site: String(site ?? '').trim(),
+  }
+}
+
+export function siteImportDuplicateKey(row: SiteImportRow): string {
+  return row.site.trim().toLowerCase()
+}
+
+/** Secondary site import: Secondary Site Name + main Site / Site Name. Status always active. */
+export const secondarySiteImportSchema = z.object({
+  name: z.string().trim().min(1).max(255),
+  site: z.string().trim().min(1).max(255),
+})
+
+export type SecondarySiteImportRow = z.infer<typeof secondarySiteImportSchema> & {
+  siteId?: string
+}
+
+export function normalizeSecondarySiteRawRow(raw: Record<string, string>): Record<string, string> {
+  const lowerByHeader: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (!k) continue
+    lowerByHeader[normalizeHeaderKey(k)] = v
+  }
+
+  const name =
+    lowerByHeader['secondary site name'] ??
+    lowerByHeader['secondary site'] ??
+    lowerByHeader['reference site name'] ??
+    lowerByHeader['name'] ??
+    ''
+  const site =
+    lowerByHeader['site'] ??
+    lowerByHeader['site name'] ??
+    lowerByHeader['main site'] ??
+    lowerByHeader['main site name'] ??
+    ''
+
+  return {
+    name: String(name ?? '').trim(),
+    site: String(site ?? '').trim(),
+  }
+}
+
+export function secondarySiteImportDuplicateKey(row: SecondarySiteImportRow): string {
+  return `${row.site.trim().toLowerCase()}::${row.name.trim().toLowerCase()}`
 }

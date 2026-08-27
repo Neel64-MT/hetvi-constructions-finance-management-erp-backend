@@ -31,6 +31,7 @@ import {
   createEmployee,
   createSite,
   createVendor,
+  createInvestor,
   upsertEmployeeAlias,
   upsertSiteAlias,
   upsertVendorAlias,
@@ -38,6 +39,8 @@ import {
   validateActiveSite,
   validateActiveVendor,
 } from './masterResolve.js'
+import { validateActiveInvestor } from '../bankEntryImport/investorResolve.js'
+import { parseInvestorAliasMap } from '../bankEntryImport/investorResolve.js'
 import {
   createSecondarySite,
   upsertSecondarySiteAlias,
@@ -45,6 +48,12 @@ import {
 } from './secondarySiteResolve.js'
 import { mapCashImportJobDto } from './jobDto.js'
 import { buildCashCombinedImportLogFromRows } from './report.js'
+import {
+  shouldUseFailedOnlyRetry,
+  uniquePositiveInts,
+  withRetryExcelRows,
+  withoutRetryExcelRows,
+} from '../common/import/retryFailedOnly.js'
 
 function parseUnresolvedMasters(raw: unknown): UnresolvedMastersBundle {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_UNRESOLVED_MASTERS }
@@ -54,6 +63,7 @@ function parseUnresolvedMasters(raw: unknown): UnresolvedMastersBundle {
     secondarySites: Array.isArray(o.secondarySites) ? o.secondarySites : [],
     vendors: Array.isArray(o.vendors) ? o.vendors : [],
     employees: Array.isArray(o.employees) ? o.employees : [],
+    investors: Array.isArray(o.investors) ? o.investors : [],
   }
 }
 
@@ -63,6 +73,7 @@ function removeMapped(
   mappedSecondarySites: Set<string>,
   mappedVendors: Set<string>,
   mappedEmployees: Set<string>,
+  mappedInvestors: Set<string> = new Set(),
 ): UnresolvedMastersBundle {
   return {
     sites: bundle.sites.filter((s) => !mappedSites.has(s.alias.trim().toLowerCase())),
@@ -71,6 +82,9 @@ function removeMapped(
     ),
     vendors: bundle.vendors.filter((v) => !mappedVendors.has(v.alias.trim().toLowerCase())),
     employees: bundle.employees.filter((e) => !mappedEmployees.has(e.alias.trim().toLowerCase())),
+    investors: (bundle.investors ?? []).filter(
+      (i) => !mappedInvestors.has(i.alias.trim().toLowerCase()),
+    ),
   }
 }
 
@@ -79,7 +93,18 @@ function hasUnresolved(bundle: UnresolvedMastersBundle): boolean {
     bundle.sites.length > 0 ||
     bundle.secondarySites.length > 0 ||
     bundle.vendors.length > 0 ||
-    bundle.employees.length > 0
+    bundle.employees.length > 0 ||
+    (bundle.investors?.length ?? 0) > 0
+  )
+}
+
+function unresolvedCount(bundle: UnresolvedMastersBundle): number {
+  return (
+    bundle.sites.length +
+    bundle.secondarySites.length +
+    bundle.vendors.length +
+    bundle.employees.length +
+    (bundle.investors?.length ?? 0)
   )
 }
 
@@ -242,6 +267,7 @@ export class CashEntryImportService {
     const mappedSecondarySites = new Set<string>()
     const mappedVendors = new Set<string>()
     const mappedEmployees = new Set<string>()
+    const mappedInvestors = new Set<string>()
 
     for (const m of body.siteMappings ?? []) {
       await validateActiveSite(m.siteId)
@@ -264,6 +290,17 @@ export class CashEntryImportService {
       mappedEmployees.add(m.alias.trim().toLowerCase())
     }
 
+    const mapping =
+      job.mapping && typeof job.mapping === 'object'
+        ? { ...(job.mapping as Record<string, unknown>) }
+        : {}
+    const existingInvestors = parseInvestorAliasMap(mapping)
+    for (const m of body.investorMappings ?? []) {
+      await validateActiveInvestor(m.investorId)
+      existingInvestors[m.alias.trim().toLowerCase()] = m.investorId
+      mappedInvestors.add(m.alias.trim().toLowerCase())
+    }
+
     const current = parseUnresolvedMasters(job.unresolvedMasters)
     const remaining = removeMapped(
       current,
@@ -271,12 +308,17 @@ export class CashEntryImportService {
       mappedSecondarySites,
       mappedVendors,
       mappedEmployees,
+      mappedInvestors,
     )
 
     await importJobRepository.update(jobId, {
+      mapping: {
+        ...mapping,
+        investorAliases: existingInvestors,
+      } as object,
       unresolvedMasters: remaining as object,
       lastError: hasUnresolved(remaining)
-        ? `${remaining.sites.length + remaining.secondarySites.length + remaining.vendors.length + remaining.employees.length} master value(s) still need mapping`
+        ? `${unresolvedCount(remaining)} master value(s) still need mapping`
         : null,
     })
 
@@ -308,7 +350,11 @@ export class CashEntryImportService {
     const remaining = parseUnresolvedMasters(job.unresolvedMasters)
     if (hasUnresolved(remaining)) {
       throw new ValidationAppError('Unresolved master values remain', [
-        { field: 'mappings', message: 'Map all Site, Secondary Site, Vendor, and Employee aliases before resume' },
+        {
+          field: 'mappings',
+          message:
+            'Map all Site, Secondary Site, Vendor, Employee, and Investor aliases before resume',
+        },
       ])
     }
 
@@ -356,6 +402,20 @@ export class CashEntryImportService {
   async createVendorMaster(body: CreateCashMasterBody) {
     const vendor = await createVendor(body.name)
     return { id: vendor.id, name: vendor.name, status: vendor.status }
+  }
+
+  async createInvestorMaster(body: CreateCashMasterBody) {
+    const investor = await createInvestor(body.name)
+    return { id: investor.id, name: investor.name, status: investor.status }
+  }
+
+  /** Fresh Vendor List master only (not Agency). Used by Cash import Map masters. */
+  async listVendorsForMapping() {
+    return prisma.vendor.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: { id: true, name: true, status: true },
+      orderBy: { name: 'asc' },
+    })
   }
 
   async createEmployeeMaster(body: CreateCashMasterBody) {
@@ -408,18 +468,39 @@ export class CashEntryImportService {
       })
     }
 
-    await prisma.importJobRow.deleteMany({ where: { jobId } })
+    const failedExcelRows = shouldUseFailedOnlyRetry(job.status, body.mode)
+      ? uniquePositiveInts(
+          (await importJobRepository.listFailedExcelRows(jobId)).map((r) => r.excelRow),
+        )
+      : []
+    const failedOnly = failedExcelRows.length > 0
+    const retryMode = failedOnly ? 'failed_only' : 'full'
+
+    if (failedOnly) {
+      await importJobRepository.deleteRowsForExcelRows(jobId, failedExcelRows)
+    } else {
+      await importJobRepository.deleteAllRows(jobId)
+    }
+
+    const mapping = failedOnly
+      ? withRetryExcelRows(job.mapping, failedExcelRows)
+      : withoutRetryExcelRows(job.mapping)
 
     const updated = await importJobRepository.update(jobId, {
       status: 'queued',
-      processedRows: 0,
-      successCount: 0,
-      failedCount: 0,
-      skippedCount: 0,
-      percent: 0,
+      ...(failedOnly
+        ? { failedCount: 0 }
+        : {
+            processedRows: 0,
+            successCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            percent: 0,
+            startedAt: null,
+          }),
+      mapping: mapping as object,
       lastError: null,
       completedAt: null,
-      startedAt: null,
       unresolvedMasters: EMPTY_UNRESOLVED_MASTERS as object,
     })
 
@@ -427,10 +508,11 @@ export class CashEntryImportService {
       jobId,
       resource: CASH_ENTRY_IMPORT_RESOURCE,
       retry: true,
-      mode: body.mode,
+      mode: retryMode,
+      ...(failedOnly ? { retryExcelRows: failedExcelRows } : {}),
     })
 
-    logger.info({ jobId, mode: body.mode }, 'Cash entry import retry queued')
+    logger.info({ jobId, mode: retryMode, retryExcelRows: failedExcelRows }, 'Cash entry import retry queued')
     await logActivity({
       req,
       category: 'user',
@@ -438,7 +520,7 @@ export class CashEntryImportService {
       module: 'import',
       resourceType: 'ImportJob',
       resourceId: jobId,
-      message: `Retry cash entry import ${jobId} (${body.mode})`,
+      message: `Retry cash entry import ${jobId} (${retryMode})`,
     })
 
     const full = await importJobRepository.findById(jobId)

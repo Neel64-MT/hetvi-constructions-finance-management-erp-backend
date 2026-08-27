@@ -27,7 +27,7 @@ const cashEntryBodyBase = z
     title: titleSchema,
     amount: amountSchema,
     categoryId: z.string().uuid().optional(),
-    subCategoryId: z.string().uuid().optional(),
+    subCategoryIds: z.array(z.string().uuid()).max(50).optional(),
     agencyId: z.string().uuid().optional(),
     districtId: z.string().uuid().optional(),
     siteId: z.string().uuid().optional(),
@@ -57,6 +57,8 @@ export const updateCashEntryBodySchema = cashEntryBodyBase
   .partial()
   .extend({
     operation: cashOperationSchema.optional(),
+    categoryId: z.string().uuid().nullable().optional(),
+    subCategoryIds: z.array(z.string().uuid()).max(50).nullable().optional(),
     refSiteId: z.string().uuid().nullable().optional(),
   })
   .strict()

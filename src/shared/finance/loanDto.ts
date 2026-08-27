@@ -1,5 +1,5 @@
 import { decimalToNumber, formatDateOnly } from './money.js'
-import { summarizeOutstanding } from '../../services/loan/computeLoan.js'
+import { foldRepayments } from '../../services/loan/computeLoan.js'
 import type { LoanWithRelations } from '../../repositories/loan.repository.js'
 import type { LoanRepaymentWithRelations } from '../../repositories/loanRepayment.repository.js'
 
@@ -143,20 +143,41 @@ export function mapLoan(
       dto.accruedInterest = 0
       dto.suggestedInterestDue = 0
     } else {
-      const summary = summarizeOutstanding({
+      const repaymentLikes = (row.repayments ?? []).map((r) => ({
+        id: r.id,
+        date: r.repaymentDate,
+        createdAt: r.createdAt,
+        principalPaid: decimalToNumber(r.principalPaid),
+        interestPaid: decimalToNumber(r.interestPaid),
+      }))
+      const folded = foldRepayments({
         principalAmount: dto.principalAmount,
         interestType: dto.interestType,
         interestRate: dto.interestRate,
         loanDate: row.loanDate,
-        totalPrincipalPaid: dto.totalPrincipalPaid,
-        totalInterestPaid: dto.totalInterestPaid,
+        repayments: repaymentLikes,
+        currentStatus: row.status === 'cancelled' ? 'cancelled' : undefined,
         asOfDate: opts?.asOfDate ?? new Date(),
       })
-      dto.originalLoanAmount = summary.originalPrincipal
-      dto.accruedInterest = summary.accruedInterest
-      dto.suggestedInterestDue = summary.suggestedInterestDue
-      dto.outstandingInterest = summary.outstandingInterest
-      dto.totalOutstanding = summary.totalOutstanding
+      dto.originalLoanAmount = folded.outstandingPrincipal + folded.totalPrincipalPaid
+      dto.accruedInterest = folded.accruedInterest
+      dto.suggestedInterestDue = folded.suggestedInterestDue
+      dto.outstandingInterest = folded.outstandingInterest
+      dto.outstandingPrincipal = folded.outstandingPrincipal
+      dto.totalOutstanding = folded.totalOutstanding
+      dto.totalPrincipalPaid = folded.totalPrincipalPaid
+      dto.totalInterestPaid = folded.totalInterestPaid
+
+      if (dto.repayments) {
+        for (const rep of dto.repayments) {
+          const match = folded.rows.find((f) => f.id === rep.id)
+          if (match) {
+            rep.runningOutstandingPrincipal = match.runningOutstandingPrincipal
+            rep.runningOutstandingInterest = match.runningOutstandingInterest
+            rep.runningTotalOutstanding = match.runningTotalOutstanding
+          }
+        }
+      }
     }
   }
 

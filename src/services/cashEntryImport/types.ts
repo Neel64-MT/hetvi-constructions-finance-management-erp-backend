@@ -19,6 +19,7 @@ export const CASH_SHEET1_HEADERS = [
   'Details-T',
   'Contractor',
   'Site Name',
+  'Type',
   'Ref',
   'Paymentor',
   'CAP/OP',
@@ -37,9 +38,13 @@ export const CASH_SHEET1_IGNORED_STORAGE_COLUMNS = [
 export const CASH_SHEET1_MAPPING_WARNINGS = [
   'Ch No. and Bank Type are not stored on CashEntry',
   'Sr.No is used only for in-file uniqueness; duplicate Sr.No aborts the job',
-  'Site Name maps to Site or Reference Site (whole value, e.g. Amethi-2 stays Amethi-2)',
+  'Type=Loan creates Loan register + Cash entry (source=loan)',
+  'Type=Investment/Investor/Upad creates Investment + Cash entry (source=investment)',
+  'Loan/Investor match key: Site Name (if real) → Contractor → Party Name',
+  'Site Name maps to Site or Reference Site for normal cash rows (whole value, e.g. Amethi-2 stays Amethi-2)',
+  'Site Name values Investment, Loan, Upad, and similar Type labels are ignored (not mapped as sites)',
   'Ref maps to Employee (same master as Paymentor)',
-  'Contractor maps to Vendor; Paymentor maps to Employee',
+  'Contractor maps to Vendor for normal rows; also used as Loan/Investor match fallback',
 ] as const
 
 export type UnresolvedMasterAlias = {
@@ -53,6 +58,7 @@ export type UnresolvedMastersBundle = {
   secondarySites: UnresolvedMasterAlias[]
   vendors: UnresolvedMasterAlias[]
   employees: UnresolvedMasterAlias[]
+  investors: UnresolvedMasterAlias[]
 }
 
 export const EMPTY_UNRESOLVED_MASTERS: UnresolvedMastersBundle = {
@@ -60,6 +66,7 @@ export const EMPTY_UNRESOLVED_MASTERS: UnresolvedMastersBundle = {
   secondarySites: [],
   vendors: [],
   employees: [],
+  investors: [],
 }
 
 export type ImportRawRow = {
@@ -80,6 +87,7 @@ export type CashSheet1MappedRow = {
   detailsT: string
   contractor: string
   siteName: string
+  rowType: string
   ref: string
   paymentor: string
   capOp: string
@@ -88,6 +96,7 @@ export type CashSheet1MappedRow = {
 }
 
 export type ValidatedCashImportRow = {
+  kind: 'cash'
   excelRow: number
   srNo: string
   date: string
@@ -95,7 +104,7 @@ export type ValidatedCashImportRow = {
   operation: 'income' | 'expense'
   amount: number
   categoryId?: string
-  subCategoryId?: string
+  subCategoryIds?: string[]
   siteId?: string
   refSiteId?: string
   vendorId?: string
@@ -105,3 +114,8 @@ export type ValidatedCashImportRow = {
   capexOpex: 'capex' | 'opex' | 'other'
   raw: Record<string, string>
 }
+
+export type ValidatedCashImportItem =
+  | ValidatedCashImportRow
+  | import('../bankEntryImport/types.js').ValidatedLoanRow
+  | import('../bankEntryImport/types.js').ValidatedInvestmentImportRow

@@ -36,7 +36,9 @@ function buildSharedFilters(query: ListIncomeQuery): {
   const shared = {
     ...dateFilter,
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    ...(query.subCategoryId ? { subCategoryId: query.subCategoryId } : {}),
+    ...(query.subCategoryId
+      ? { entrySubCategories: { some: { subCategoryId: query.subCategoryId } } }
+      : {}),
     ...(query.agencyId ? { agencyId: query.agencyId } : {}),
     ...(query.districtId ? { districtId: query.districtId } : {}),
     ...(search
