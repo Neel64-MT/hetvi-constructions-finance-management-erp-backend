@@ -27,7 +27,7 @@ import { localStorageProvider } from '../common/storage/localStorageProvider.js'
 import { loadBankResolutionMaps } from './bankResolve.js'
 import { mapImportJobDto } from './jobDto.js'
 import { readSheet1Workbook } from './reader.js'
-import { buildCombinedImportLog, type LogFailRow, type LogSuccessRow } from './report.js'
+import { buildCombinedImportLog, persistedRowsToBankLogs, type LogFailRow, type LogSuccessRow } from './report.js'
 import { mapRawToSheet1 } from './mapping.js'
 import {
   checkSrNoDuplicates,
@@ -67,6 +67,13 @@ import { processLoanImportRow } from './loanImport.js'
 import { processCashEntryImport } from '../cashEntryImport/worker.js'
 import { processBillImport } from '../billImport/worker.js'
 import { userFacingErrorMessage } from '../../shared/errors/userFacingMessage.js'
+import {
+  filterRowsByExcelRow,
+  keptProgressForFailedOnlyRetry,
+  mergeRetryFields,
+  resolveFailedOnlyRetry,
+  withoutRetryExcelRows,
+} from '../common/import/retryFailedOnly.js'
 
 function buildJobMapping(headers: string[]) {
   return {
@@ -74,6 +81,14 @@ function buildJobMapping(headers: string[]) {
     ignoredColumns: [...SHEET1_IGNORED_STORAGE_COLUMNS],
     warnings: [...SHEET1_MAPPING_WARNINGS],
   }
+}
+
+function mappingForPause(
+  headers: string[],
+  extra: Record<string, unknown>,
+  existingMapping: unknown,
+) {
+  return mergeRetryFields({ ...buildJobMapping(headers), ...extra }, existingMapping)
 }
 
 let workerRegistered = false
@@ -259,9 +274,14 @@ async function persistLogFile(
   })
 }
 
-async function rollbackJobEntries(jobId: string): Promise<void> {
+async function rollbackJobEntries(jobId: string, excelRows?: number[] | null): Promise<void> {
   const successRows = await prisma.importJobRow.findMany({
-    where: { jobId, status: 'success', createdEntryId: { not: null } },
+    where: {
+      jobId,
+      status: 'success',
+      createdEntryId: { not: null },
+      ...(excelRows?.length ? { excelRow: { in: excelRows } } : {}),
+    },
     select: { createdEntryId: true },
   })
   const entryIds = successRows
@@ -333,7 +353,9 @@ async function rollbackJobEntries(jobId: string): Promise<void> {
       await recalculateCashSnapshots(tx)
     }
   })
-  await prisma.importJobRow.deleteMany({ where: { jobId } })
+  await prisma.importJobRow.deleteMany({
+    where: excelRows?.length ? { jobId, excelRow: { in: excelRows } } : { jobId },
+  })
 }
 
 /**
@@ -605,26 +627,49 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     return
   }
 
-  await importJobRepository.update(jobId, {
-    status: 'processing',
-    startedAt: existing.startedAt ?? new Date(),
-    lastError: null,
-    successCount: 0,
-    failedCount: 0,
-    skippedCount: 0,
-    processedRows: 0,
-    percent: 0,
-  })
-  await prisma.importJobRow.deleteMany({ where: { jobId } })
+  const { failedOnly, retryExcelRows } = resolveFailedOnlyRetry(
+    existing.mapping,
+    job.payload as Record<string, unknown>,
+  )
+  const rollbackExcelRows = failedOnly ? retryExcelRows : null
 
   const logSuccess: LogSuccessRow[] = []
   const logFailed: LogFailRow[] = []
+
+  if (failedOnly && retryExcelRows?.length) {
+    await importJobRepository.deleteRowsForExcelRows(jobId, retryExcelRows)
+    const kept = await importJobRepository.listAllRows(jobId)
+    const seeded = persistedRowsToBankLogs(kept)
+    logSuccess.push(...seeded.success)
+    logFailed.push(...seeded.failed)
+    await importJobRepository.update(jobId, {
+      status: 'processing',
+      startedAt: existing.startedAt ?? new Date(),
+      lastError: null,
+      failedCount: 0,
+      successCount: kept.filter((r) => r.status === 'success').length,
+      skippedCount: kept.filter((r) => r.status === 'skipped').length,
+    })
+  } else {
+    await importJobRepository.update(jobId, {
+      status: 'processing',
+      startedAt: existing.startedAt ?? new Date(),
+      lastError: null,
+      successCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      processedRows: 0,
+      percent: 0,
+    })
+    await prisma.importJobRow.deleteMany({ where: { jobId } })
+  }
 
   try {
     const file = await storedFileRepository.findById(existing.fileId)
     if (!file) throw new Error('Stored import file not found')
     const buffer = await localStorageProvider.getBuffer(file.storageKey)
     const { headers, rows: rawRows } = await readSheet1Workbook(buffer)
+    const rowsToProcess = filterRowsByExcelRow(rawRows, failedOnly ? retryExcelRows : null)
 
     const mappedAll = rawRows.map(mapRawToSheet1)
     const srDup = checkSrNoDuplicates(mappedAll)
@@ -663,12 +708,19 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     const unresolvedSubCategoryMap = new Map<string, UnresolvedSubCategoryAlias>()
     const unresolvedInvestorMap = new Map<string, UnresolvedInvestorAlias>()
 
-    let successCount = 0
+    let successCount = failedOnly ? logSuccess.length : 0
     let failedCount = 0
-    let skippedCount = 0
-    let processedRows = 0
+    let skippedCount = failedOnly ? logFailed.filter((r) => r.status === 'skipped').length : 0
+    let processedRows = failedOnly
+      ? keptProgressForFailedOnlyRetry({
+          totalRows: existing.totalRows > 0 ? existing.totalRows : rawRows.length,
+          retryCount: rowsToProcess.length,
+          successCount,
+          skippedCount,
+        }).processedRows
+      : 0
 
-    for (const raw of rawRows) {
+    for (const raw of rowsToProcess) {
       if (await isCancelled(jobId)) {
         await importJobRepository.update(jobId, {
           status: 'cancelled',
@@ -753,17 +805,20 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       const unresolvedVendors = [...unresolvedVendorMap.values()]
       await importJobRepository.update(jobId, {
         status: 'needs_bank_mapping',
-        mapping: {
-          ...buildJobMapping(headers),
-          vendorAliases: storedVendorAliases,
-          secondarySiteAliases: storedSecondaryAliases,
-          categoryAliases: storedCategoryAliases,
-          subCategoryAliases: storedSubCategoryAliases,
-          investorAliases: storedInvestorAliases,
-          unresolvedVendors,
-          unresolvedSecondarySites: [...unresolvedSecondaryMap.values()],
-          unresolvedInvestors: [...unresolvedInvestorMap.values()],
-        } as unknown as Prisma.InputJsonValue,
+        mapping: mappingForPause(
+          headers,
+          {
+            vendorAliases: storedVendorAliases,
+            secondarySiteAliases: storedSecondaryAliases,
+            categoryAliases: storedCategoryAliases,
+            subCategoryAliases: storedSubCategoryAliases,
+            investorAliases: storedInvestorAliases,
+            unresolvedVendors,
+            unresolvedSecondarySites: [...unresolvedSecondaryMap.values()],
+            unresolvedInvestors: [...unresolvedInvestorMap.values()],
+          },
+          existing.mapping,
+        ) as unknown as Prisma.InputJsonValue,
         unresolvedBanks: unresolved as unknown as Prisma.InputJsonValue,
         totalRows: rawRows.length,
         processedRows,
@@ -794,17 +849,20 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       if (unresolvedInvestors.length) parts.push(`${unresolvedInvestors.length} Investor Party Name(s)`)
       await importJobRepository.update(jobId, {
         status: 'needs_master_mapping',
-        mapping: {
-          ...buildJobMapping(headers),
-          vendorAliases: storedVendorAliases,
-          secondarySiteAliases: storedSecondaryAliases,
-          categoryAliases: storedCategoryAliases,
-          subCategoryAliases: storedSubCategoryAliases,
-          investorAliases: storedInvestorAliases,
-          unresolvedVendors,
-          unresolvedSecondarySites,
-          unresolvedInvestors,
-        } as unknown as Prisma.InputJsonValue,
+        mapping: mappingForPause(
+          headers,
+          {
+            vendorAliases: storedVendorAliases,
+            secondarySiteAliases: storedSecondaryAliases,
+            categoryAliases: storedCategoryAliases,
+            subCategoryAliases: storedSubCategoryAliases,
+            investorAliases: storedInvestorAliases,
+            unresolvedVendors,
+            unresolvedSecondarySites,
+            unresolvedInvestors,
+          },
+          existing.mapping,
+        ) as unknown as Prisma.InputJsonValue,
         unresolvedBanks: [] as unknown as Prisma.InputJsonValue,
         totalRows: rawRows.length,
         processedRows,
@@ -837,16 +895,19 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       if (unresolvedSubCategories.length) parts.push(`${unresolvedSubCategories.length} Expense Sub Category value(s)`)
       await importJobRepository.update(jobId, {
         status: 'needs_category_mapping',
-        mapping: {
-          ...buildJobMapping(headers),
-          vendorAliases: storedVendorAliases,
-          secondarySiteAliases: storedSecondaryAliases,
-          categoryAliases: storedCategoryAliases,
-          subCategoryAliases: storedSubCategoryAliases,
-          investorAliases: storedInvestorAliases,
-          unresolvedCategories,
-          unresolvedSubCategories,
-        } as unknown as Prisma.InputJsonValue,
+        mapping: mappingForPause(
+          headers,
+          {
+            vendorAliases: storedVendorAliases,
+            secondarySiteAliases: storedSecondaryAliases,
+            categoryAliases: storedCategoryAliases,
+            subCategoryAliases: storedSubCategoryAliases,
+            investorAliases: storedInvestorAliases,
+            unresolvedCategories,
+            unresolvedSubCategories,
+          },
+          existing.mapping,
+        ) as unknown as Prisma.InputJsonValue,
         unresolvedBanks: [] as unknown as Prisma.InputJsonValue,
         totalRows: rawRows.length,
         processedRows,
@@ -889,10 +950,10 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       return a.excelRow - b.excelRow
     })
 
-    // --- Process Investment / UPAD → Investment module + Cash (no BankEntry) ---
+    // --- Process Investment / Investor / UPAD → Investment module + Bank ledger ---
     for (const item of investmentRows) {
       if (await isCancelled(jobId)) {
-        await rollbackJobEntries(jobId)
+        await rollbackJobEntries(jobId, rollbackExcelRows)
         await importJobRepository.update(jobId, { status: 'cancelled', completedAt: new Date(), lastError: 'Cancelled by user' })
         return
       }
@@ -928,8 +989,8 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           party: item.title,
           amount: item.amount,
           operation: item.operation,
-          bankType: 'Cash',
-          entryId: result.cashEntryId,
+          bankType: item.bankType ?? 'Cash',
+          entryId: result.entryId,
         })
         await importJobRepository.createRows([
           {
@@ -937,7 +998,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
             excelRow: item.excelRow,
             status: 'success',
             raw: item.raw,
-            createdEntryId: result.cashEntryId,
+            createdEntryId: result.entryId,
           },
         ])
       } catch (err) {
@@ -957,7 +1018,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     // --- Process Loan → Loan register + linked bank entry ---
     for (const item of loanRows) {
       if (await isCancelled(jobId)) {
-        await rollbackJobEntries(jobId)
+        await rollbackJobEntries(jobId, rollbackExcelRows)
         await importJobRepository.update(jobId, { status: 'cancelled', completedAt: new Date(), lastError: 'Cancelled by user' })
         return
       }
@@ -974,7 +1035,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           amount: item.amount,
           operation: item.operation,
           bankType: item.bankType,
-          entryId: result.bankEntryId,
+          entryId: result.entryId,
         })
         await importJobRepository.createRows([
           {
@@ -982,7 +1043,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
             excelRow: item.excelRow,
             status: 'success',
             raw: item.raw,
-            createdEntryId: result.bankEntryId,
+            createdEntryId: result.entryId,
           },
         ])
       } catch (err) {
@@ -999,7 +1060,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     // --- Process Secondary → BankEntry (with parent site) + Bill ---
     for (const item of secondaryRows) {
       if (await isCancelled(jobId)) {
-        await rollbackJobEntries(jobId)
+        await rollbackJobEntries(jobId, rollbackExcelRows)
         await importJobRepository.update(jobId, { status: 'cancelled', completedAt: new Date(), lastError: 'Cancelled by user' })
         return
       }
@@ -1010,7 +1071,11 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           throw new Error(`Bank Type "${item.bankType}" not resolved`)
         }
         const mainSiteName = item.mainSiteName ?? (await resolveMainSiteName(item.siteName))
-        const party = await resolveImportPartyLinks(item)
+        const party = await resolveImportPartyLinks({
+          vendorId: item.vendorId,
+          agencyId: item.agencyId,
+          partyName: item.title,
+        })
         const notes = item.detailsT ? `Subtitle: ${item.detailsT}` : undefined
 
         const { bankEntryId } = await prisma.$transaction(async (tx) => {
@@ -1111,7 +1176,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
 
       for (const item of bankTrfRows) {
         if (await isCancelled(jobId)) {
-          await rollbackJobEntries(jobId)
+          await rollbackJobEntries(jobId, rollbackExcelRows)
           await importJobRepository.update(jobId, { status: 'cancelled', completedAt: new Date(), lastError: 'Cancelled by user' })
           return
         }
@@ -1217,7 +1282,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
 
       for (let i = 0; i < bankRowBatch.length; i += batchSize) {
         if (await isCancelled(jobId)) {
-          await rollbackJobEntries(jobId)
+          await rollbackJobEntries(jobId, rollbackExcelRows)
           await importJobRepository.update(jobId, {
             status: 'cancelled',
             completedAt: new Date(),
@@ -1243,9 +1308,13 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
               let agencyId: string | undefined
               let districtId: string | undefined
               let vendorId: string | undefined
-              if (item.vendorId || item.agencyId) {
+              if (item.vendorId || item.agencyId || item.title?.trim()) {
                 try {
-                  const party = await resolveImportPartyLinks(item)
+                  const party = await resolveImportPartyLinks({
+                    vendorId: item.vendorId,
+                    agencyId: item.agencyId,
+                    partyName: item.title,
+                  })
                   vendorId = party.vendorId
                   agencyId = party.agencyId
                   districtId = party.districtId ?? undefined
@@ -1322,7 +1391,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     const status = finalStatus(successCount, failedCount, skippedCount)
     await importJobRepository.update(jobId, {
       status,
-      mapping: buildJobMapping(headers) as unknown as Prisma.InputJsonValue,
+      mapping: withoutRetryExcelRows(buildJobMapping(headers)) as unknown as Prisma.InputJsonValue,
       unresolvedBanks: [] as unknown as Prisma.InputJsonValue,
       totalRows: rawRows.length,
       processedRows: rawRows.length,

@@ -51,6 +51,10 @@ export const resolveMastersBodySchema = z
       .array(masterMappingSchema.extend({ employeeId: z.string().uuid() }))
       .max(100)
       .optional(),
+    investorMappings: z
+      .array(masterMappingSchema.extend({ investorId: z.string().uuid() }))
+      .max(100)
+      .optional(),
   })
   .strict()
   .refine(
@@ -58,7 +62,8 @@ export const resolveMastersBodySchema = z
       (v.siteMappings?.length ?? 0) +
         (v.secondarySiteMappings?.length ?? 0) +
         (v.vendorMappings?.length ?? 0) +
-        (v.employeeMappings?.length ?? 0) >
+        (v.employeeMappings?.length ?? 0) +
+        (v.investorMappings?.length ?? 0) >
       0,
     { message: 'At least one mapping is required' },
   )

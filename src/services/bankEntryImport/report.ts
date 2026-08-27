@@ -104,8 +104,10 @@ export async function buildCombinedImportLog(opts: {
   }
 }
 
-/** Rebuild combined log from persisted job rows when stored log file is missing. */
-export async function buildCombinedImportLogFromRows(rows: ImportJobRow[]) {
+export function persistedRowsToBankLogs(rows: ImportJobRow[]): {
+  success: LogSuccessRow[]
+  failed: LogFailRow[]
+} {
   const success: LogSuccessRow[] = []
   const failed: LogFailRow[] = []
   for (const r of rows) {
@@ -134,7 +136,12 @@ export async function buildCombinedImportLogFromRows(rows: ImportJobRow[]) {
       })
     }
   }
-  return buildCombinedImportLog({ success, failed })
+  return { success, failed }
+}
+
+/** Rebuild combined log from persisted job rows when stored log file is missing. */
+export async function buildCombinedImportLogFromRows(rows: ImportJobRow[]) {
+  return buildCombinedImportLog(persistedRowsToBankLogs(rows))
 }
 
 /** @deprecated prefer buildCombinedImportLog / buildCombinedImportLogFromRows */

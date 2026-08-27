@@ -36,6 +36,13 @@ import {
 } from './validate.js'
 import { mapRawToBillRegister } from './mapping.js'
 import { userFacingErrorMessage } from '../../shared/errors/userFacingMessage.js'
+import { persistedRowsToBillLogs } from './reportFromRows.js'
+import {
+  filterRowsByExcelRow,
+  mergeRetryFields,
+  resolveFailedOnlyRetry,
+  withoutRetryExcelRows,
+} from '../common/import/retryFailedOnly.js'
 
 function failLogFromRaw(
   excelRow: number,
@@ -155,9 +162,14 @@ async function persistLogFile(
   await importJobRepository.update(jobId, { logFile: { connect: { id: file.id } } })
 }
 
-async function rollbackJobBills(jobId: string): Promise<void> {
+async function rollbackJobBills(jobId: string, excelRows?: number[] | null): Promise<void> {
   const successRows = await prisma.importJobRow.findMany({
-    where: { jobId, status: 'success', createdEntryId: { not: null } },
+    where: {
+      jobId,
+      status: 'success',
+      createdEntryId: { not: null },
+      ...(excelRows?.length ? { excelRow: { in: excelRows } } : {}),
+    },
     select: { createdEntryId: true },
   })
   const billIds = successRows.map((r) => r.createdEntryId).filter((id): id is string => Boolean(id))
@@ -170,7 +182,9 @@ async function rollbackJobBills(jobId: string): Promise<void> {
     })
     await tx.bill.updateMany({ where: { id: { in: billIds } }, data: { deletedAt: now } })
   })
-  await prisma.importJobRow.deleteMany({ where: { jobId } })
+  await prisma.importJobRow.deleteMany({
+    where: excelRows?.length ? { jobId, excelRow: { in: excelRows } } : { jobId },
+  })
 }
 
 async function createBillFromImport(
@@ -251,26 +265,49 @@ export async function processBillImport(job: QueueJob): Promise<void> {
   if (['completed', 'partial', 'failed'].includes(existing.status)) return
   if (existing.status === 'needs_master_mapping' && !job.payload.resume) return
 
-  await importJobRepository.update(jobId, {
-    status: 'processing',
-    startedAt: existing.startedAt ?? new Date(),
-    lastError: null,
-    successCount: 0,
-    failedCount: 0,
-    skippedCount: 0,
-    processedRows: 0,
-    percent: 0,
-  })
-  await prisma.importJobRow.deleteMany({ where: { jobId } })
+  const { failedOnly, retryExcelRows } = resolveFailedOnlyRetry(
+    existing.mapping,
+    job.payload as Record<string, unknown>,
+  )
+  const rollbackExcelRows = failedOnly ? retryExcelRows : null
 
   const logSuccess: BillLogSuccessRow[] = []
   const logFailed: BillLogFailRow[] = []
+
+  if (failedOnly && retryExcelRows?.length) {
+    await importJobRepository.deleteRowsForExcelRows(jobId, retryExcelRows)
+    const kept = await importJobRepository.listAllRows(jobId)
+    const seeded = persistedRowsToBillLogs(kept)
+    logSuccess.push(...seeded.success)
+    logFailed.push(...seeded.failed)
+    await importJobRepository.update(jobId, {
+      status: 'processing',
+      startedAt: existing.startedAt ?? new Date(),
+      lastError: null,
+      failedCount: 0,
+      successCount: kept.filter((r) => r.status === 'success').length,
+      skippedCount: kept.filter((r) => r.status === 'skipped').length,
+    })
+  } else {
+    await importJobRepository.update(jobId, {
+      status: 'processing',
+      startedAt: existing.startedAt ?? new Date(),
+      lastError: null,
+      successCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      processedRows: 0,
+      percent: 0,
+    })
+    await prisma.importJobRow.deleteMany({ where: { jobId } })
+  }
 
   try {
     const file = await storedFileRepository.findById(existing.fileId)
     if (!file) throw new Error('Stored import file not found')
     const buffer = await localStorageProvider.getBuffer(file.storageKey)
     const { headerRow, rows: rawRows } = await readBillRegisterWorkbook(buffer)
+    const rowsToProcess = filterRowsByExcelRow(rawRows, failedOnly ? retryExcelRows : null)
 
     const mappedPreview = rawRows.map(mapRawToBillRegister)
     const partyBillNoIndex = buildBillImportPartyBillNoIndex(mappedPreview)
@@ -307,7 +344,7 @@ export async function processBillImport(job: QueueJob): Promise<void> {
     const unresolvedSites = new Map<string, UnresolvedAgenciesBundle['sites'][number]>()
     const pendingOk: ValidatedBillImportRow[] = []
 
-    for (const raw of rawRows) {
+    for (const raw of rowsToProcess) {
       const outcome = classifyBillRegisterRow({
         raw,
         vendorMaps: masters,
@@ -363,25 +400,31 @@ export async function processBillImport(job: QueueJob): Promise<void> {
         status: 'needs_master_mapping',
         totalRows: rawRows.length,
         unresolvedMasters: bundle as unknown as Prisma.InputJsonValue,
-        mapping: {
-          headerRow,
-          vendorAliases: mapping.vendorAliases,
-          siteAliases: mapping.siteAliases,
-        } as unknown as Prisma.InputJsonValue,
+        mapping: mergeRetryFields(
+          {
+            headerRow,
+            vendorAliases: mapping.vendorAliases,
+            siteAliases: mapping.siteAliases,
+          },
+          existing.mapping,
+        ) as unknown as Prisma.InputJsonValue,
+        successCount: logSuccess.length,
+        failedCount: logFailed.filter((r) => r.status === 'failed').length,
+        skippedCount: logFailed.filter((r) => r.status === 'skipped').length,
         lastError: `${parts.join(' and ')} need mapping`,
       })
       await notifyComplete(jobId)
       return
     }
 
-    let successCount = 0
+    let successCount = logSuccess.length
     let failedCount = logFailed.filter((r) => r.status === 'failed').length
     let skippedCount = logFailed.filter((r) => r.status === 'skipped').length
     const createdById = existing.createdById
 
     for (const row of pendingOk) {
       if (await isCancelled(jobId)) {
-        await rollbackJobBills(jobId)
+        await rollbackJobBills(jobId, rollbackExcelRows)
         await importJobRepository.update(jobId, {
           status: 'cancelled',
           completedAt: new Date(),
@@ -440,11 +483,11 @@ export async function processBillImport(job: QueueJob): Promise<void> {
       percent: 100,
       completedAt: new Date(),
       lastError: jobLastError(status, failedCount, firstFailReason),
-      mapping: {
+      mapping: withoutRetryExcelRows({
         headerRow,
         vendorAliases: mapping.vendorAliases,
         siteAliases: mapping.siteAliases,
-      } as unknown as Prisma.InputJsonValue,
+      }) as unknown as Prisma.InputJsonValue,
     })
     await persistLogFile(jobId, logSuccess, logFailed, existing.createdById)
     await invalidateDashboardCache()

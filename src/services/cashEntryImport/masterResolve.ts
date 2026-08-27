@@ -25,7 +25,10 @@ export type CashMasterLookupMaps = {
   secondarySiteAliasesByName: Map<string, string>
   secondarySitesByNameOnly: Map<string, { id: string; siteId: string }>
   vendorsByName: Map<string, { id: string; name: string }>
+  /** Active agencies for Loan Type party resolve (Company). */
+  agenciesByName: Map<string, { id: string; name: string }>
   employeesByName: Map<string, { id: string; name: string }>
+  investorsByName: Map<string, { id: string; name: string }>
   siteAliasesByName: Map<string, string>
   vendorAliasesByName: Map<string, string>
   employeeAliasesByName: Map<string, string>
@@ -177,13 +180,29 @@ async function loadEmployeeAliases(): Promise<EmployeeAliasRow[]> {
   }
 }
 
+async function loadInvestors(): Promise<IdNameRow[]> {
+  if (hasModel('investor')) {
+    return prisma.investor.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: { id: true, name: true },
+    })
+  }
+  return prisma.$queryRaw<IdNameRow[]>`
+    SELECT id::text AS id, name
+    FROM investors
+    WHERE deleted_at IS NULL AND status = 'active'
+  `
+}
+
 export async function loadCashMasterMaps(): Promise<CashMasterLookupMaps> {
   const [
     categories,
     subCategories,
     sites,
     vendors,
+    agencies,
     employees,
+    investors,
     siteAliases,
     vendorAliases,
     employeeAliases,
@@ -198,7 +217,12 @@ export async function loadCashMasterMaps(): Promise<CashMasterLookupMaps> {
     }),
     loadSites(),
     loadVendors(),
+    prisma.agency.findMany({
+      where: { deletedAt: null, status: 'active' },
+      select: { id: true, name: true },
+    }),
     loadEmployees(),
+    loadInvestors(),
     loadSiteAliases(),
     loadVendorAliases(),
     loadEmployeeAliases(),
@@ -206,6 +230,14 @@ export async function loadCashMasterMaps(): Promise<CashMasterLookupMaps> {
 
   const siteMaps = buildSiteLookupMaps(sites)
   const secondarySiteMaps = await loadSecondarySiteMaps()
+
+  const agenciesByName = new Map<string, { id: string; name: string }>()
+  for (const agency of agencies) {
+    const key = agency.name.trim().toLowerCase()
+    if (key && !agenciesByName.has(key)) {
+      agenciesByName.set(key, { id: agency.id, name: agency.name })
+    }
+  }
 
   return {
     categoriesByName: new Map(categories.map((c) => [c.name.trim().toLowerCase(), c])),
@@ -215,7 +247,9 @@ export async function loadCashMasterMaps(): Promise<CashMasterLookupMaps> {
     ...siteMaps,
     ...secondarySiteMaps,
     vendorsByName: new Map(vendors.map((v) => [v.name.trim().toLowerCase(), v])),
+    agenciesByName,
     employeesByName: new Map(employees.map((e) => [e.name.trim().toLowerCase(), e])),
+    investorsByName: new Map(investors.map((i) => [i.name.trim().toLowerCase(), i])),
     siteAliasesByName: new Map(siteAliases.map((a) => [a.alias.toLowerCase(), a.siteId])),
     vendorAliasesByName: new Map(vendorAliases.map((a) => [a.alias.toLowerCase(), a.vendorId])),
     employeeAliasesByName: new Map(
@@ -541,4 +575,26 @@ export async function createEmployee(name: string) {
   const created = await createMasterRow('employees', trimmed)
   await invalidateLookupsCache()
   return created
+}
+
+/** Create investor for cash import mapping (placeholder unique phone). */
+export async function createInvestor(name: string) {
+  const trimmed = name.trim()
+  if (!trimmed) throw new ConflictError('Investor name is required')
+  const existing = await prisma.investor.findFirst({
+    where: { deletedAt: null, name: { equals: trimmed, mode: 'insensitive' } },
+  })
+  if (existing) {
+    return { id: existing.id, name: existing.name, status: existing.status }
+  }
+  const phone = `import-${randomUUID().replace(/-/g, '').slice(0, 12)}`
+  const created = await prisma.investor.create({
+    data: {
+      name: trimmed,
+      phone,
+      status: 'active',
+    },
+  })
+  await invalidateLookupsCache()
+  return { id: created.id, name: created.name, status: created.status }
 }

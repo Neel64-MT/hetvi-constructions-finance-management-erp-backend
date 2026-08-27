@@ -102,6 +102,12 @@ export const createCashImportEmployee = asyncHandler(async (req: Request, res: R
   sendSuccess(res, data, 'Employee created', HTTP_STATUS.CREATED, String(getRequestId(req)))
 })
 
+export const createCashImportInvestor = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as CreateCashMasterBody
+  const data = await cashEntryImportService.createInvestorMaster(body)
+  sendSuccess(res, data, 'Investor created', HTTP_STATUS.CREATED, String(getRequestId(req)))
+})
+
 export const cancelCashEntryImportJob = asyncHandler(async (req: Request, res: Response) => {
   const data = await cashEntryImportService.cancel(
     String(req.params.jobId),

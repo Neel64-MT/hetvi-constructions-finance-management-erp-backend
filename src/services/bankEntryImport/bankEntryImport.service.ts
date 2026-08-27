@@ -2,7 +2,6 @@ import type { Request } from 'express'
 import type { ImportJobStatus } from '@prisma/client'
 import { logger } from '../../config/logger.js'
 import { AuditAction } from '../../enums/auditAction.enum.js'
-import { prisma } from '../../database/prisma.client.js'
 import { importJobRepository } from '../../repositories/importJob.repository.js'
 import { ConflictError, NotFoundError, ValidationAppError } from '../../shared/exceptions/AppError.js'
 import { logCommonAudit } from '../../shared/audit/auditCommon.js'
@@ -45,6 +44,12 @@ import {
 import { parseInvestorAliasMap, validateActiveInvestor } from './investorResolve.js'
 import { mapImportJobDto } from './jobDto.js'
 import { buildCombinedImportLogFromRows } from './report.js'
+import {
+  shouldUseFailedOnlyRetry,
+  uniquePositiveInts,
+  withRetryExcelRows,
+  withoutRetryExcelRows,
+} from '../common/import/retryFailedOnly.js'
 
 export class BankEntryImportService {
   async upload(req: Request) {
@@ -594,18 +599,39 @@ export class BankEntryImportService {
       })
     }
 
-    await prisma.importJobRow.deleteMany({ where: { jobId } })
+    const failedExcelRows = shouldUseFailedOnlyRetry(job.status, body.mode)
+      ? uniquePositiveInts(
+          (await importJobRepository.listFailedExcelRows(jobId)).map((r) => r.excelRow),
+        )
+      : []
+    const failedOnly = failedExcelRows.length > 0
+    const retryMode = failedOnly ? 'failed_only' : 'full'
+
+    if (failedOnly) {
+      await importJobRepository.deleteRowsForExcelRows(jobId, failedExcelRows)
+    } else {
+      await importJobRepository.deleteAllRows(jobId)
+    }
+
+    const mapping = failedOnly
+      ? withRetryExcelRows(job.mapping, failedExcelRows)
+      : withoutRetryExcelRows(job.mapping)
 
     const updated = await importJobRepository.update(jobId, {
       status: 'queued',
-      processedRows: 0,
-      successCount: 0,
-      failedCount: 0,
-      skippedCount: 0,
-      percent: 0,
+      ...(failedOnly
+        ? { failedCount: 0 }
+        : {
+            processedRows: 0,
+            successCount: 0,
+            failedCount: 0,
+            skippedCount: 0,
+            percent: 0,
+            startedAt: null,
+          }),
+      mapping: mapping as Prisma.InputJsonValue,
       lastError: null,
       completedAt: null,
-      startedAt: null,
       unresolvedBanks: [],
     })
 
@@ -613,10 +639,11 @@ export class BankEntryImportService {
       jobId,
       resource: BANK_ENTRY_IMPORT_RESOURCE,
       retry: true,
-      mode: body.mode,
+      mode: retryMode,
+      ...(failedOnly ? { retryExcelRows: failedExcelRows } : {}),
     })
 
-    logger.info({ jobId, mode: body.mode }, 'Bank entry import retry queued')
+    logger.info({ jobId, mode: retryMode, retryExcelRows: failedExcelRows }, 'Bank entry import retry queued')
     await logActivity({
       req,
       category: 'user',
@@ -624,7 +651,7 @@ export class BankEntryImportService {
       module: 'import',
       resourceType: 'ImportJob',
       resourceId: jobId,
-      message: `Retry bank entry import ${jobId} (${body.mode})`,
+      message: `Retry bank entry import ${jobId} (${retryMode})`,
     })
 
     const full = await importJobRepository.findById(jobId)

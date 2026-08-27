@@ -31,6 +31,7 @@ function masters(partial?: Partial<CashMasterLookupMaps>): CashMasterLookupMaps 
     secondarySiteAliasesByName: new Map(),
     secondarySitesByNameOnly: new Map(),
     vendorsByName: new Map([['summit infra', { id: 'vendor-1', name: 'Summit Infra' }]]),
+    agenciesByName: new Map(),
     employeesByName: new Map([['anil', { id: 'emp-1', name: 'Anil' }]]),
     siteAliasesByName: new Map(),
     vendorAliasesByName: new Map(),

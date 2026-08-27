@@ -2,6 +2,7 @@ import { Router } from 'express'
 import {
   cancelCashEntryImportJob,
   createCashImportEmployee,
+  createCashImportInvestor,
   createCashImportSecondarySite,
   createCashImportSite,
   createCashImportVendor,
@@ -75,6 +76,13 @@ router.post(
   requirePermissions(PERMISSIONS.IMPORT_EXECUTE, PERMISSIONS.FINANCE_WRITE),
   validate({ body: createCashMasterBodySchema }),
   createCashImportEmployee,
+)
+
+router.post(
+  '/masters/investors',
+  requirePermissions(PERMISSIONS.IMPORT_EXECUTE, PERMISSIONS.FINANCE_WRITE),
+  validate({ body: createCashMasterBodySchema }),
+  createCashImportInvestor,
 )
 
 router.get(

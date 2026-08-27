@@ -3,17 +3,24 @@ import { prisma } from '../../database/prisma.client.js'
 import { decimalToNumber, parseDateOnly, round2 } from '../../shared/finance/money.js'
 import { ValidationAppError } from '../../shared/exceptions/AppError.js'
 import { cashEntryRepository } from '../../repositories/cashEntry.repository.js'
+import { bankEntryRepository } from '../../repositories/bankEntry.repository.js'
 import { investmentRepository } from '../../repositories/investment.repository.js'
 import { investmentTransactionRepository } from '../../repositories/investmentTransaction.repository.js'
 import {
+  assertBankDebitAllowed,
   assertCashDebitAllowed,
+  lockBankRow,
   lockCashSettings,
+  recalculateBankSnapshots,
   recalculateCashSnapshots,
 } from '../finance/balance.service.js'
 import { investmentService } from '../investment.service.js'
 import type { ValidatedInvestmentImportRow } from './types.js'
 
-function cashLabel(row: ValidatedInvestmentImportRow, investorName: string): string {
+type BankCreate = Parameters<typeof bankEntryRepository.create>[0]
+type CashCreate = Parameters<typeof cashEntryRepository.create>[0]
+
+function ledgerLabel(row: ValidatedInvestmentImportRow, investorName: string): string {
   if (row.isUpad) return `UPAD — ${investorName}`
   if (row.operation === 'expense') return `Investment return — ${investorName}`
   return `Investment — ${investorName}`
@@ -29,15 +36,31 @@ async function findOpenInvestment(
   })
 }
 
-async function findImportedCashDuplicate(
+async function findImportedLedgerDuplicate(
   opts: {
+    fundingMode: 'bank' | 'cash'
     date: string
     title: string
     amount: number
     entryType: 'credit' | 'debit'
+    bankId?: string
   },
   tx: Prisma.TransactionClient,
 ) {
+  if (opts.fundingMode === 'bank') {
+    return tx.bankEntry.findFirst({
+      where: {
+        deletedAt: null,
+        source: 'investment',
+        date: parseDateOnly(opts.date),
+        title: { equals: opts.title, mode: 'insensitive' },
+        amount: opts.amount,
+        entryType: opts.entryType,
+        ...(opts.bankId ? { bankId: opts.bankId } : {}),
+      },
+      select: { id: true, investmentId: true },
+    })
+  }
   return tx.cashEntry.findFirst({
     where: {
       deletedAt: null,
@@ -52,14 +75,17 @@ async function findImportedCashDuplicate(
 }
 
 export type InvestmentImportPersistResult = {
+  entryId: string
+  /** @deprecated use entryId — kept for bank worker log compatibility */
   cashEntryId: string
+  bankEntryId?: string
   investmentId: string
   skipped: boolean
 }
 
 /**
- * Persist one Investment/UPAD Excel row as Investment + Cash inside a single transaction.
- * Does not create a BankEntry.
+ * Persist one Investment/Investor/UPAD Excel row as Investment + Bank or Cash ledger
+ * inside a single transaction.
  */
 export async function processInvestmentImportRow(
   row: ValidatedInvestmentImportRow,
@@ -69,12 +95,15 @@ export async function processInvestmentImportRow(
     throw new ValidationAppError('Investor is not mapped', { investorId: 'Required' })
   }
 
+  const fundingMode = row.fundingMode ?? 'cash'
+  if (fundingMode === 'bank' && !row.bankId) {
+    throw new ValidationAppError('Bank Type is not resolved', { bankId: 'Required' })
+  }
+
   const investorId = row.investorId
   const amount = round2(row.amount)
 
   return prisma.$transaction(async (tx) => {
-    await lockCashSettings(tx)
-
     const investor = await tx.investor.findFirst({
       where: { id: investorId, deletedAt: null },
       select: { id: true, name: true, status: true },
@@ -86,19 +115,28 @@ export async function processInvestmentImportRow(
       throw new ValidationAppError('Investor must be active', { investorId: 'Inactive' })
     }
 
-    const label = cashLabel(row, investor.name)
+    const label = ledgerLabel(row, investor.name)
     const isPayout = row.operation === 'expense' || row.isUpad
     const entryType = isPayout ? 'debit' : 'credit'
 
     let investment = await findOpenInvestment(investorId, tx)
 
-    const dup = await findImportedCashDuplicate(
-      { date: row.date, title: label, amount, entryType },
+    const dup = await findImportedLedgerDuplicate(
+      {
+        fundingMode,
+        date: row.date,
+        title: label,
+        amount,
+        entryType,
+        bankId: row.bankId,
+      },
       tx,
     )
     if (dup) {
       return {
+        entryId: dup.id,
         cashEntryId: dup.id,
+        bankEntryId: fundingMode === 'bank' ? dup.id : undefined,
         investmentId: dup.investmentId ?? investment?.id ?? '',
         skipped: true,
       }
@@ -116,7 +154,11 @@ export async function processInvestmentImportRow(
             profitAmount: 0,
             profitPercent: 0,
             status: 'active',
-            fundingMode: 'cash',
+            fundingMode,
+            bank:
+              fundingMode === 'bank' && row.bankId
+                ? { connect: { id: row.bankId } }
+                : undefined,
             notes: row.notes ?? null,
             date: parseDateOnly(row.date),
             createdBy: createdById ? { connect: { id: createdById } } : undefined,
@@ -133,27 +175,26 @@ export async function processInvestmentImportRow(
         await investmentService.recomputeFold(investment.id, tx)
       }
 
-      const cash = await cashEntryRepository.create(
+      const entryId = await createInvestmentLedgerEntry(
         {
-          date: parseDateOnly(row.date),
-          title: label,
+          row,
+          label,
           entryType: 'credit',
-          amount,
-          entryClass: 'operating',
           flowType: 'income',
-          notes: row.notes ?? null,
-          reference: row.reference?.slice(0, 128) ?? null,
-          capexOpex: 'other',
-          source: 'investment',
-          investment: { connect: { id: investment.id } },
-          previousBalance: 0,
-          balanceAfter: 0,
-          createdBy: createdById ? { connect: { id: createdById } } : undefined,
+          amount,
+          investmentId: investment.id,
+          createdById,
+          remarks: row.notes ?? null,
         },
         tx,
       )
-      await recalculateCashSnapshots(tx)
-      return { cashEntryId: cash.id, investmentId: investment.id, skipped: false }
+      return {
+        entryId,
+        cashEntryId: entryId,
+        bankEntryId: fundingMode === 'bank' ? entryId : undefined,
+        investmentId: investment.id,
+        skipped: false,
+      }
     }
 
     // Payout / UPAD / investment return
@@ -168,7 +209,11 @@ export async function processInvestmentImportRow(
           profitAmount: 0,
           profitPercent: 0,
           status: 'active',
-          fundingMode: 'cash',
+          fundingMode,
+          bank:
+            fundingMode === 'bank' && row.bankId
+              ? { connect: { id: row.bankId } }
+              : undefined,
           notes: row.isUpad ? 'Created from UPAD import' : 'Created from investment return import',
           date: parseDateOnly(row.date),
           createdBy: createdById ? { connect: { id: createdById } } : undefined,
@@ -185,25 +230,17 @@ export async function processInvestmentImportRow(
       }
     }
 
-    await assertCashDebitAllowed(tx, amount)
-
     const remarks = row.isUpad ? 'UPAD' : row.notes ?? 'Investment return'
-    const cash = await cashEntryRepository.create(
+    const entryId = await createInvestmentLedgerEntry(
       {
-        date: parseDateOnly(row.date),
-        title: label,
+        row,
+        label,
         entryType: 'debit',
-        amount,
-        entryClass: 'operating',
         flowType: 'expense',
-        notes: remarks,
-        reference: row.reference?.slice(0, 128) ?? null,
-        capexOpex: 'other',
-        source: 'investment',
-        investment: { connect: { id: investment.id } },
-        previousBalance: 0,
-        balanceAfter: 0,
-        createdBy: createdById ? { connect: { id: createdById } } : undefined,
+        amount,
+        investmentId: investment.id,
+        createdById,
+        remarks,
       },
       tx,
     )
@@ -213,14 +250,99 @@ export async function processInvestmentImportRow(
         investment: { connect: { id: investment.id } },
         date: parseDateOnly(row.date),
         amount,
-        paymentMode: 'cash',
+        paymentMode: fundingMode,
+        bank:
+          fundingMode === 'bank' && row.bankId
+            ? { connect: { id: row.bankId } }
+            : undefined,
         remarks,
-        linkedCashEntry: { connect: { id: cash.id } },
+        linkedCashEntry:
+          fundingMode === 'cash' ? { connect: { id: entryId } } : undefined,
+        linkedBankEntry:
+          fundingMode === 'bank' ? { connect: { id: entryId } } : undefined,
       },
       tx,
     )
     await investmentService.recomputeFold(investment.id, tx)
-    await recalculateCashSnapshots(tx)
-    return { cashEntryId: cash.id, investmentId: investment.id, skipped: false }
+    return {
+      entryId,
+      cashEntryId: entryId,
+      bankEntryId: fundingMode === 'bank' ? entryId : undefined,
+      investmentId: investment.id,
+      skipped: false,
+    }
   })
+}
+
+async function createInvestmentLedgerEntry(
+  opts: {
+    row: ValidatedInvestmentImportRow
+    label: string
+    entryType: 'credit' | 'debit'
+    flowType: 'income' | 'expense'
+    amount: number
+    investmentId: string
+    createdById: string | null
+    remarks?: string | null
+  },
+  tx: Prisma.TransactionClient,
+): Promise<string> {
+  const { row, label, entryType, flowType, amount, investmentId, createdById, remarks } = opts
+  const fundingMode = row.fundingMode ?? 'cash'
+
+  if (fundingMode === 'bank') {
+    const bankId = row.bankId!
+    await lockBankRow(tx, bankId)
+    if (entryType === 'debit') {
+      await assertBankDebitAllowed(tx, bankId, amount)
+    }
+    const bank = await bankEntryRepository.create(
+      {
+        date: parseDateOnly(row.date),
+        title: label,
+        entryType,
+        amount,
+        entryClass: 'operating',
+        flowType,
+        bank: { connect: { id: bankId } },
+        notes: remarks ?? null,
+        reference: row.reference?.slice(0, 128) ?? null,
+        capexOpex: 'other',
+        source: 'investment',
+        investment: { connect: { id: investmentId } },
+        previousBalance: 0,
+        balanceAfter: 0,
+        createdBy: createdById ? { connect: { id: createdById } } : undefined,
+      } as unknown as BankCreate,
+      tx,
+    )
+    await recalculateBankSnapshots(tx, bankId)
+    return bank.id
+  }
+
+  await lockCashSettings(tx)
+  if (entryType === 'debit') {
+    await assertCashDebitAllowed(tx, amount)
+  }
+  const cash = await cashEntryRepository.create(
+    {
+      date: parseDateOnly(row.date),
+      title: label,
+      entryType,
+      amount,
+      entryClass: 'operating',
+      flowType,
+      notes: remarks ?? null,
+      reference: row.reference?.slice(0, 128) ?? null,
+      capexOpex: 'other',
+      source: 'investment',
+      investment: { connect: { id: investmentId } },
+      previousBalance: 0,
+      balanceAfter: 0,
+      createdBy: createdById ? { connect: { id: createdById } } : undefined,
+    } as unknown as CashCreate,
+    tx,
+  )
+  await recalculateCashSnapshots(tx)
+  return cash.id
 }

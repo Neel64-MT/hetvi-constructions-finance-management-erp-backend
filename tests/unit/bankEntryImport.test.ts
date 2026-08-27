@@ -710,7 +710,7 @@ describe('Sheet1 classify', () => {
     if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('bank')
   })
 
-  it('routes Type=Investment income to investment deposit (Site Name ignored)', () => {
+  it('routes Type=Investment income to investment deposit (match key Site→Contractor→Party)', () => {
     const unresolvedInvestors = new Map<string, UnresolvedInvestorAlias>()
     const unresolvedBanks = new Map()
     const outcome = classifySheet1Row(
@@ -718,6 +718,7 @@ describe('Sheet1 classify', () => {
         ...baseCells,
         Type: 'Investment',
         'Site Name': '-',
+        Contractor: '',
         Income: '100',
         Expense: '-',
         'Party Name': 'kanubhai (Partner) pasethi avel',
@@ -739,6 +740,8 @@ describe('Sheet1 classify', () => {
       expect(outcome.value.operation).toBe('income')
       expect(outcome.value.amount).toBe(100)
       expect(outcome.value.isUpad).toBe(false)
+      expect(outcome.value.fundingMode).toBe('bank')
+      expect(outcome.value.partyAlias).toBe('kanubhai (Partner) pasethi avel')
     }
     expect(unresolvedBanks.size).toBe(0)
     expect(unresolvedInvestors.has('kanubhai (partner) pasethi avel')).toBe(true)
@@ -751,10 +754,11 @@ describe('Sheet1 classify', () => {
         ...baseCells,
         Type: 'Investment',
         'Site Name': '',
+        Contractor: '',
         Income: '120',
         Expense: '',
         'Party Name': 'kanubhai second alias',
-        'Bank Type': '',
+        'Bank Type': 'Cash',
       }),
       masters(),
       new Set(),
@@ -782,6 +786,7 @@ describe('Sheet1 classify', () => {
         ...baseCells,
         Type: 'Upad',
         'Site Name': '-',
+        Contractor: '',
         Income: '-',
         Expense: '5',
         'Party Name': 'kanubhai',
@@ -832,7 +837,7 @@ describe('Sheet1 classify', () => {
     expect(outcome.kind).toBe('fail')
   })
 
-  it('routes Type=Investment with any Site Name (e.g. HTC) to investment', () => {
+  it('routes Type=Investment with real Site Name as investor match key', () => {
     const unresolvedInvestors = new Map<string, UnresolvedInvestorAlias>()
     const unresolvedVendors = new Map<string, UnresolvedVendorAlias>()
     const unresolvedBanks = new Map()
@@ -841,6 +846,7 @@ describe('Sheet1 classify', () => {
         ...baseCells,
         Type: 'Investment',
         'Site Name': 'HTC',
+        Contractor: '',
         Income: '',
         Expense: '100',
         'Party Name': 'Some Investor',
@@ -861,10 +867,11 @@ describe('Sheet1 classify', () => {
     if (outcome.kind === 'ok' && outcome.value.kind === 'investment') {
       expect(outcome.value.operation).toBe('expense')
       expect(outcome.value.amount).toBe(100)
+      expect(outcome.value.partyAlias).toBe('HTC')
     }
     expect(unresolvedBanks.size).toBe(0)
     expect(unresolvedVendors.size).toBe(0)
-    expect(unresolvedInvestors.has('some investor')).toBe(true)
+    expect(unresolvedInvestors.has('htc')).toBe(true)
   })
 
   it('does not require category mapping for investment rows', () => {
@@ -874,6 +881,7 @@ describe('Sheet1 classify', () => {
         ...baseCells,
         Type: 'Investment',
         'Site Name': 'HTC',
+        Contractor: '',
         Income: '',
         Expense: '75',
         Particular: 'Office Expense',
@@ -882,7 +890,7 @@ describe('Sheet1 classify', () => {
         'Bank Type': 'Cash',
       }),
       masters({
-        investorsByName: new Map([['investor a', { id: 'inv-a', name: 'Investor A' }]]),
+        investorsByName: new Map([['htc', { id: 'inv-a', name: 'HTC' }]]),
       }),
       new Set(),
       new Map(),
