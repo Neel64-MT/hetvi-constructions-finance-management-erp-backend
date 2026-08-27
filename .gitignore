@@ -3,6 +3,7 @@ dist/
 *.log
 .DS_Store
 uploads/
+package-lock.json
 
 # Env files — ignore .env and any .env.* (keep examples tracked)
 .env
