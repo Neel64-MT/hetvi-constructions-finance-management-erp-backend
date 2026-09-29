@@ -1,0 +1,72 @@
+{
+  "grid": {
+    "A1": 1, "A2": 2, "A3": 3, "A4": 4, "A5": 5,
+    "B1": 10, "B2": "20", "B3": "text", "B4": true,
+    "C1": 0, "D1": "Hello", "D2": "World"
+  },
+  "evaluate": [
+    { "formula": "=1+2*3", "expected": 7 },
+    { "formula": "=(1+2)*3", "expected": 9 },
+    { "formula": "=2^3^2", "expected": 64 },
+    { "formula": "=-A1+10", "expected": 9 },
+    { "formula": "=A1+B1", "expected": 11 },
+    { "formula": "=A1-B1", "expected": -9 },
+    { "formula": "=A1*B1", "expected": 10 },
+    { "formula": "=B1/A2", "expected": 5 },
+    { "formula": "=A1/C1", "expected": "#DIV/0!" },
+    { "formula": "=SUM(A1:A5)", "expected": 15 },
+    { "formula": "=sum(A1:A5, 10)", "expected": 25 },
+    { "formula": "=SUM(B1:B4)", "expected": 10 },
+    { "formula": "=AVERAGE(A1:A5)", "expected": 3 },
+    { "formula": "=AVERAGE(Z1:Z3)", "expected": "#DIV/0!" },
+    { "formula": "=MIN(A1:A5)", "expected": 1 },
+    { "formula": "=MAX(A1:A5, 7)", "expected": 7 },
+    { "formula": "=COUNT(A1:B4)", "expected": 5 },
+    { "formula": "=COUNTA(A1:B4)", "expected": 8 },
+    { "formula": "=IF(A1>0, \"pos\", \"neg\")", "expected": "pos" },
+    { "formula": "=IF(A1<0, 1/0, 5)", "expected": 5 },
+    { "formula": "=IFERROR(1/0, \"safe\")", "expected": "safe" },
+    { "formula": "=AND(TRUE, A1>0)", "expected": true },
+    { "formula": "=OR(FALSE, A1>5)", "expected": false },
+    { "formula": "=NOT(FALSE)", "expected": true },
+    { "formula": "=ROUND(2.345, 2)", "expected": 2.35 },
+    { "formula": "=ROUND(-2.5)", "expected": -3 },
+    { "formula": "=ABS(-4)", "expected": 4 },
+    { "formula": "=CONCAT(D1, \" \", D2)", "expected": "Hello World" },
+    { "formula": "=D1&\"!\"", "expected": "Hello!" },
+    { "formula": "=A1+B2", "expected": 21 },
+    { "formula": "=A1+B3", "expected": "#VALUE!" },
+    { "formula": "=\"abc\"=\"ABC\"", "expected": true },
+    { "formula": "=A1<>A2", "expected": true },
+    { "formula": "=Z99", "expected": 0 },
+    { "formula": "=FOO(1)", "expected": "#NAME?" },
+    { "formula": "=SUM(1,", "expected": "#ERROR!" },
+    { "formula": "=#REF!+1", "expected": "#REF!" },
+    { "formula": "=LEN(D1)", "expected": 5 },
+    { "formula": "=UPPER(D1)", "expected": "HELLO" }
+  ],
+  "unsafe": [
+    "=cmd|' /C calc'!A0",
+    "=HYPERLINK(\"http://evil\", \"x\")",
+    "=WEBSERVICE(\"http://evil\")",
+    "=Sheet2!A1",
+    "=1+",
+    "=A1;B1"
+  ],
+  "shift": [
+    { "formula": "=A1+A5", "change": { "axis": "row", "kind": "insert", "index": 2, "count": 2 }, "expected": "=A1+A7" },
+    { "formula": "=SUM(A1:A5)", "change": { "axis": "row", "kind": "insert", "index": 2, "count": 1 }, "expected": "=SUM(A1:A6)" },
+    { "formula": "=SUM(A1:A5)", "change": { "axis": "row", "kind": "delete", "index": 1, "count": 2 }, "expected": "=SUM(A1:A3)" },
+    { "formula": "=A3*2", "change": { "axis": "row", "kind": "delete", "index": 2, "count": 1 }, "expected": "=#REF!*2" },
+    { "formula": "=SUM(A2:A3)", "change": { "axis": "row", "kind": "delete", "index": 1, "count": 2 }, "expected": "=SUM(#REF!)" },
+    { "formula": "=B1+$C$1", "change": { "axis": "col", "kind": "insert", "index": 1, "count": 1 }, "expected": "=C1+$D$1" },
+    { "formula": "=A1+\"B1\"", "change": { "axis": "col", "kind": "insert", "index": 0, "count": 1 }, "expected": "=B1+\"B1\"" },
+    { "formula": "=D1", "change": { "axis": "col", "kind": "delete", "index": 0, "count": 2 }, "expected": "=B1" }
+  ],
+  "translate": [
+    { "formula": "=A1+B1", "dRow": 1, "dCol": 0, "expected": "=A2+B2" },
+    { "formula": "=$A$1+B1", "dRow": 2, "dCol": 1, "expected": "=$A$1+C3" },
+    { "formula": "=SUM(A1:A3)", "dRow": 0, "dCol": 2, "expected": "=SUM(C1:C3)" },
+    { "formula": "=A1", "dRow": -1, "dCol": 0, "expected": "=#REF!" }
+  ]
+}
