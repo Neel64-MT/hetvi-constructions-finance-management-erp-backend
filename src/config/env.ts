@@ -69,6 +69,8 @@ const envSchema = z.object({
   UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
   EXPORT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
   IMPORT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  /** Per-user budget for Excel Sheet autosave/polling (exempt from the global limiter). */
+  SPREADSHEET_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(1_500),
 
   LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
   LOGIN_LOCKOUT_MS: z.coerce.number().int().positive().default(900_000),
@@ -235,6 +237,7 @@ function parseEnv(): Env {
     UPLOAD_RATE_LIMIT_MAX: data.UPLOAD_RATE_LIMIT_MAX,
     EXPORT_RATE_LIMIT_MAX: data.EXPORT_RATE_LIMIT_MAX,
     IMPORT_RATE_LIMIT_MAX: data.IMPORT_RATE_LIMIT_MAX,
+    SPREADSHEET_RATE_LIMIT_MAX: data.SPREADSHEET_RATE_LIMIT_MAX,
     LOGIN_MAX_FAILURES: data.LOGIN_MAX_FAILURES,
     LOGIN_LOCKOUT_MS: data.LOGIN_LOCKOUT_MS,
     LOGIN_FAILURE_WINDOW_MS: data.LOGIN_FAILURE_WINDOW_MS,

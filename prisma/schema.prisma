@@ -40,6 +40,10 @@ model User {
   investmentsCreated  Investment[]     @relation("InvestmentCreatedBy")
   loansCreated        Loan[]           @relation("LoanCreatedBy")
   importJobs          ImportJob[]      @relation("ImportJobCreatedBy")
+  spreadsheetsOwned   Spreadsheet[]    @relation("SpreadsheetOwner")
+  spreadsheetsCreated Spreadsheet[]    @relation("SpreadsheetCreatedBy")
+  spreadsheetAccess   SpreadsheetAccess[] @relation("SpreadsheetAccessUser")
+  spreadsheetAccessGranted SpreadsheetAccess[] @relation("SpreadsheetAccessGrantedBy")
 
   @@index([isActive], map: "users_is_active_idx")
   @@index([districtId], map: "users_district_id_idx")
@@ -1304,4 +1308,143 @@ model ActivityLog {
   @@index([actorUserId, createdAt], map: "activity_logs_actor_created_idx")
   @@index([category, createdAt], map: "activity_logs_category_created_idx")
   @@map("activity_logs")
+}
+
+// ─── Excel Sheet module ─────────────────────────────────────────────────────
+
+enum SpreadsheetRole {
+  owner
+  editor
+  viewer
+
+  @@map("spreadsheet_role")
+}
+
+enum SpreadsheetCellType {
+  text
+  number
+  boolean
+  date
+  formula
+  error
+
+  @@map("spreadsheet_cell_type")
+}
+
+model Spreadsheet {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String    @db.VarChar(255)
+  ownerId     String    @map("owner_id") @db.Uuid
+  createdById String?   @map("created_by_id") @db.Uuid
+  /** Optimistic lock for metadata (rename). */
+  version     Int       @default(1)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner     User                @relation("SpreadsheetOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy User?               @relation("SpreadsheetCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  sheets    SpreadsheetSheet[]
+  access    SpreadsheetAccess[]
+
+  @@index([ownerId, deletedAt], map: "spreadsheets_owner_deleted_idx")
+  @@index([deletedAt, updatedAt(sort: Desc)], map: "spreadsheets_deleted_updated_idx")
+  @@map("spreadsheets")
+}
+
+model SpreadsheetAccess {
+  spreadsheetId String          @map("spreadsheet_id") @db.Uuid
+  userId        String          @map("user_id") @db.Uuid
+  role          SpreadsheetRole
+  grantedById   String?         @map("granted_by_id") @db.Uuid
+  lastOpenedAt  DateTime?       @map("last_opened_at") @db.Timestamptz(6)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  spreadsheet Spreadsheet @relation(fields: [spreadsheetId], references: [id], onDelete: Cascade)
+  user        User        @relation("SpreadsheetAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy   User?       @relation("SpreadsheetAccessGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@id([spreadsheetId, userId])
+  @@index([userId, lastOpenedAt(sort: Desc)], map: "spreadsheet_access_user_opened_idx")
+  @@map("spreadsheet_access")
+}
+
+model SpreadsheetSheet {
+  id               String   @id @default(uuid()) @db.Uuid
+  spreadsheetId    String   @map("spreadsheet_id") @db.Uuid
+  name             String   @db.VarChar(100)
+  position         Int      @default(0)
+  rowCount         Int      @default(1000) @map("row_count")
+  columnCount      Int      @default(26) @map("column_count")
+  frozenRows       Int      @default(0) @map("frozen_rows")
+  frozenCols       Int      @default(0) @map("frozen_cols")
+  /** Sparse map { "<colIndex>": widthPx }. */
+  columnWidths     Json     @default("{}") @map("column_widths") @db.JsonB
+  /** Sparse map { "<rowIndex>": heightPx }. */
+  rowHeights       Json     @default("{}") @map("row_heights") @db.JsonB
+  /** Merged ranges: [{ r1, c1, r2, c2 }] (non-overlapping, at least 2 cells each). */
+  merges           Json     @default("[]") @db.JsonB
+  /** Dropdown rules: [{ id, range, type: "list", options: [{ value, color? }], strict }] (non-overlapping). */
+  validations      Json     @default("[]") @db.JsonB
+  filter           Json?    @db.JsonB
+  /** Incremented on every persisted data/structure change (drives change polling). */
+  revision         Int      @default(0)
+  /** Incremented on row/column insert/delete; cell writes must match it. */
+  structureVersion Int      @default(1) @map("structure_version")
+  /** Optimistic lock for sheet metadata (rename/resize). */
+  version          Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  spreadsheet Spreadsheet              @relation(fields: [spreadsheetId], references: [id], onDelete: Cascade)
+  cells       SpreadsheetCell[]
+  batches     SpreadsheetChangeBatch[]
+
+  @@index([spreadsheetId, position], map: "spreadsheet_sheets_spreadsheet_position_idx")
+  @@map("spreadsheet_sheets")
+}
+
+/// Sparse storage: only non-empty (value or format) cells are persisted.
+model SpreadsheetCell {
+  sheetId         String               @map("sheet_id") @db.Uuid
+  rowIndex        Int                  @map("row_index")
+  colIndex        Int                  @map("col_index")
+  /** Null means a format-only cell. */
+  valueType       SpreadsheetCellType? @map("value_type")
+  textValue       String?              @map("text_value") @db.Text
+  numberValue     Float?               @map("number_value")
+  boolValue       Boolean?             @map("bool_value")
+  dateValue       DateTime?            @map("date_value") @db.Timestamptz(6)
+  formula         String?              @db.Text
+  format          Json?                @db.JsonB
+  version         Int                  @default(1)
+  updatedRevision Int                  @default(0) @map("updated_revision")
+  updatedById     String?              @map("updated_by_id") @db.Uuid
+  updatedAt       DateTime             @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  sheet SpreadsheetSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+
+  @@id([sheetId, rowIndex, colIndex])
+  @@map("spreadsheet_cells")
+}
+
+model SpreadsheetChangeBatch {
+  id            String   @id @default(uuid()) @db.Uuid
+  sheetId       String   @map("sheet_id") @db.Uuid
+  userId        String?  @map("user_id") @db.Uuid
+  clientBatchId String   @map("client_batch_id") @db.Uuid
+  revision      Int
+  opType        String   @map("op_type") @db.VarChar(32)
+  /** Touched coordinates [[row, col], ...] (empty for structural ops). */
+  cells         Json     @default("[]") @db.JsonB
+  /** Stored response for idempotent replay of the same clientBatchId. */
+  result        Json?    @db.JsonB
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sheet SpreadsheetSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+
+  @@unique([sheetId, clientBatchId], map: "spreadsheet_change_batches_sheet_client_key")
+  @@index([sheetId, revision], map: "spreadsheet_change_batches_sheet_revision_idx")
+  @@map("spreadsheet_change_batches")
 }

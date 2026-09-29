@@ -300,6 +300,18 @@ export async function runSeed(client: PrismaClient): Promise<void> {
       module: 'diagnostics',
       description: 'View application diagnostics',
     },
+    {
+      code: PERMISSIONS.SPREADSHEETS_READ,
+      name: 'Read spreadsheets',
+      module: 'spreadsheets',
+      description: 'Open the Excel Sheet module and view spreadsheets shared with the user',
+    },
+    {
+      code: PERMISSIONS.SPREADSHEETS_WRITE,
+      name: 'Write spreadsheets',
+      module: 'spreadsheets',
+      description: 'Create, edit, import and share spreadsheets (subject to per-spreadsheet role)',
+    },
   ]
 
   for (const p of permissions) {
@@ -369,6 +381,8 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     PERMISSIONS.NOTIFICATIONS_READ,
     PERMISSIONS.NOTIFICATIONS_WRITE,
     PERMISSIONS.SEARCH_READ,
+    PERMISSIONS.SPREADSHEETS_READ,
+    PERMISSIONS.SPREADSHEETS_WRITE,
   ]
   const userPermIds = allPermissions.filter((p): p is SeedPermission =>
     userPermCodes.includes(p.code as (typeof userPermCodes)[number]),

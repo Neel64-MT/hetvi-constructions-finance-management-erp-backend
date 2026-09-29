@@ -31,6 +31,8 @@ export const PERMISSIONS = {
   NOTIFICATIONS_WRITE: 'notifications:write',
   SEARCH_READ: 'search:read',
   DIAGNOSTICS_READ: 'diagnostics:read',
+  SPREADSHEETS_READ: 'spreadsheets:read',
+  SPREADSHEETS_WRITE: 'spreadsheets:write',
 } as const
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]

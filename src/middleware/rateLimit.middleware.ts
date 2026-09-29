@@ -23,8 +23,11 @@ function buildStore(prefix: string) {
   })
 }
 
-function createLimiter(max: number, message: string) {
+type LimiterExtras = Pick<Parameters<typeof rateLimit>[0] & object, 'skip' | 'keyGenerator'>
+
+function createLimiter(max: number, message: string, extras: LimiterExtras = {}) {
   return rateLimit({
+    ...extras,
     windowMs: env.RATE_LIMIT_WINDOW_MS,
     max,
     standardHeaders: true,
@@ -42,7 +45,18 @@ function createLimiter(max: number, message: string) {
   })
 }
 
-export const globalRateLimiter = createLimiter(env.RATE_LIMIT_MAX, 'Too many requests')
+const SPREADSHEET_PATH_PREFIX = `${env.API_PREFIX}/excel-sheets`
+
+/** Excel Sheet traffic (autosave + change polling) has its own per-user budget below. */
+export const globalRateLimiter = createLimiter(env.RATE_LIMIT_MAX, 'Too many requests', {
+  skip: (req: Request) => req.originalUrl.startsWith(SPREADSHEET_PATH_PREFIX),
+})
+/** Must run after `authenticate` so the key is the user id. */
+export const spreadsheetRateLimiter = createLimiter(
+  env.SPREADSHEET_RATE_LIMIT_MAX,
+  'Too many spreadsheet requests',
+  { keyGenerator: (req: Request) => (req.user?.id ? `u:${req.user.id}` : `ip:${req.ip ?? 'unknown'}`) },
+)
 export const authRateLimiter = createLimiter(env.AUTH_RATE_LIMIT_MAX, 'Too many authentication attempts')
 export const loginRateLimiter = createLimiter(env.AUTH_LOGIN_RATE_LIMIT_MAX, 'Too many login attempts')
 export const passwordResetRateLimiter = createLimiter(
@@ -63,6 +77,7 @@ export function attachRedisRateLimitStores(): void {
     { limiter: uploadRateLimiter, prefix: 'rl:finerp:upload:' },
     { limiter: exportRateLimiter, prefix: 'rl:finerp:export:' },
     { limiter: importRateLimiter, prefix: 'rl:finerp:import:' },
+    { limiter: spreadsheetRateLimiter, prefix: 'rl:finerp:sheets:' },
   ]
   for (const { limiter, prefix } of pairs) {
     const store = buildStore(prefix)
