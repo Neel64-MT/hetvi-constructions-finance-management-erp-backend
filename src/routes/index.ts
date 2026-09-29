@@ -32,6 +32,7 @@ import importsRoutes from '../modules/imports/imports.routes.js'
 import notificationsRoutes from '../modules/notifications/notifications.routes.js'
 import searchRoutes from '../modules/search/search.routes.js'
 import lookupsRoutes from '../modules/lookups/lookups.routes.js'
+import excelSheetsRoutes from '../modules/excel-sheets/excel-sheets.routes.js'
 
 const router = Router()
 
@@ -66,5 +67,6 @@ router.use('/exports', exportsRoutes)
 router.use('/imports', importsRoutes)
 router.use('/notifications', notificationsRoutes)
 router.use('/search', searchRoutes)
+router.use('/excel-sheets', excelSheetsRoutes)
 
 export default router
