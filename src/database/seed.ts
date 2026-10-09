@@ -397,6 +397,16 @@ export async function runSeed(client: PrismaClient): Promise<void> {
     })
   }
 
+  // Excel Sheet module is available to every role, including custom ones.
+  const spreadsheetPermIds = allPermissions
+    .filter((p) => p.code === PERMISSIONS.SPREADSHEETS_READ || p.code === PERMISSIONS.SPREADSHEETS_WRITE)
+    .map((p) => p.id)
+  const allRoles = await client.role.findMany({ where: { deletedAt: null }, select: { id: true } })
+  await client.rolePermission.createMany({
+    data: allRoles.flatMap((r) => spreadsheetPermIds.map((permissionId) => ({ roleId: r.id, permissionId }))),
+    skipDuplicates: true,
+  })
+
   const settingsToSeed = [
     { key: SETTINGS_KEYS.COMPANY, value: DEFAULT_COMPANY_SETTINGS },
     { key: SETTINGS_KEYS.APPLICATION, value: DEFAULT_APPLICATION_SETTINGS },

@@ -214,6 +214,102 @@ describe('classifySheet1Row loan routing', () => {
     if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('secondary')
   })
 
+  it('treats Type = Second exactly like Secondary', () => {
+    const outcome = classifySheet1Row(
+      raw(9, { ...baseCells, Type: 'Second', Expense: '1000', Income: '' }),
+      masters(),
+      new Set(),
+    )
+    expect(outcome.kind).toBe('ok')
+    if (outcome.kind === 'ok') expect(outcome.value.kind).toBe('secondary')
+  })
+
+  describe('Type = HTC', () => {
+    it('becomes a normal bank row with the Site Name site, flagged isHtc', () => {
+      const outcome = classifySheet1Row(
+        raw(9, { ...baseCells, Type: 'HTC', Expense: '1000', Income: '', 'Site Name': 'Meerut' }),
+        masters({ sitesByName: new Map([['meerut', { id: 'site-meerut', name: 'Meerut' }]]) }),
+        new Set(),
+      )
+      expect(outcome.kind).toBe('ok')
+      if (outcome.kind === 'ok') {
+        expect(outcome.value.kind).toBe('bank')
+        if (outcome.value.kind === 'bank') {
+          expect(outcome.value.isHtc).toBe(true)
+          expect(outcome.value.siteId).toBe('site-meerut')
+          expect(outcome.value.operation).toBe('expense')
+        }
+      }
+    })
+
+    it('is not turned into a loan repayment even when the party has an active loan', () => {
+      const outcome = classifySheet1Row(
+        raw(9, { ...baseCells, Type: 'htc' }),
+        masters({
+          activeLoans: [{ id: 'loan-1', title: 'Acme Finance', loanType: 'given', vendorId: null, agencyId: 'agy-1' }],
+        }),
+        new Set(),
+      )
+      expect(outcome.kind).toBe('ok')
+      if (outcome.kind === 'ok') {
+        expect(outcome.value.kind).toBe('bank')
+        if (outcome.value.kind === 'bank') expect(outcome.value.isHtc).toBe(true)
+      }
+    })
+
+    it('leaves other Types unflagged', () => {
+      const outcome = classifySheet1Row(
+        raw(9, { ...baseCells, Type: 'Site', Expense: '1000', Income: '' }),
+        masters(),
+        new Set(),
+      )
+      if (outcome.kind === 'ok' && outcome.value.kind === 'bank') expect(outcome.value.isHtc).toBeUndefined()
+    })
+  })
+
+  describe('Second/Secondary site mapping', () => {
+    const siteMasters = () =>
+      masters({
+        sitesByName: new Map([['meerut', { id: 'site-meerut', name: 'Meerut' }]]),
+        secondarySitesByName: new Map([
+          ['camp a', { id: 'sec-camp-a', siteId: 'site-delhi', mainSiteName: 'Delhi' }],
+        ]),
+      })
+    const secondaryRow = (siteName: string) =>
+      raw(9, { ...baseCells, Type: 'Second', Expense: '1000', Income: '', 'Site Name': siteName })
+
+    it('maps a Secondary Sites master name to that secondary site', () => {
+      const unresolved = new Map()
+      const outcome = classifySheet1Row(secondaryRow('Camp A'), siteMasters(), new Set(), new Map(), new Map(), unresolved)
+      expect(outcome.kind).toBe('ok')
+      if (outcome.kind === 'ok' && outcome.value.kind === 'secondary') {
+        expect(outcome.value.secondarySiteId).toBe('sec-camp-a')
+        expect(outcome.value.siteId).toBe('site-delhi')
+        expect(outcome.value.mainSiteName).toBe('Delhi')
+      }
+      expect(unresolved.size).toBe(0)
+    })
+
+    it('falls back to the main Sites master instead of pausing', () => {
+      const unresolved = new Map()
+      const outcome = classifySheet1Row(secondaryRow('Meerut'), siteMasters(), new Set(), new Map(), new Map(), unresolved)
+      expect(outcome.kind).toBe('ok')
+      if (outcome.kind === 'ok' && outcome.value.kind === 'secondary') {
+        expect(outcome.value.secondarySiteId).toBeUndefined()
+        expect(outcome.value.siteId).toBe('site-meerut')
+        expect(outcome.value.mainSiteName).toBe('Meerut')
+      }
+      expect(unresolved.size).toBe(0)
+    })
+
+    it('still asks for mapping when the name is in neither master', () => {
+      const unresolved = new Map()
+      const outcome = classifySheet1Row(secondaryRow('Unknown Camp'), siteMasters(), new Set(), new Map(), new Map(), unresolved)
+      expect(outcome.kind).toBe('ok')
+      expect(unresolved.size).toBe(1)
+    })
+  })
+
   it('auto-links Type=Site expense to loan when party matches active taken loan', () => {
     const outcome = classifySheet1Row(
       raw(10, {

@@ -38,6 +38,7 @@ import { exportLedgerEntriesCsv } from './finance/ledgerExport.js'
 import { aggregatePeriodByEntryType } from './finance/periodSummary.js'
 import { invalidateDashboardCache } from './common/cache/index.js'
 import { attachRefundMetadata } from './finance/refundMetadata.service.js'
+import { softDeleteSecondaryBillsForEntries, syncSecondaryBillFromEntry } from './bill/secondaryBill.js'
 
 function buildBankWhere(query: ListBankEntriesQuery): Prisma.BankEntryWhereInput {
   const search = query.search?.trim()
@@ -103,6 +104,7 @@ export type ImportBankEntryInput = {
   reference?: string
   notes?: string
   capexOpex?: 'capex' | 'opex' | 'other'
+  isHtc?: boolean
 }
 
 function nestedSubCategoriesCreate(subCategoryIds: string[]) {
@@ -172,6 +174,7 @@ export class BankEntryService {
         reference: body.reference?.trim() || null,
         notes: body.notes?.trim() || null,
         capexOpex: body.capexOpex ?? DEFAULT_CAPEX,
+        isHtc: body.isHtc ?? false,
         source: 'import',
         idempotencyKey: opts.idempotencyKey ?? null,
         previousBalance: 0,
@@ -394,6 +397,10 @@ export class BankEntryService {
       if (shouldReplaceSubs) {
         await replaceBankEntrySubCategories(tx, id, categories.subCategoryIds)
       }
+      await syncSecondaryBillFromEntry(tx, id, {
+        amount: body.amount !== undefined ? amount : undefined,
+        date: body.date !== undefined ? parseDateOnly(body.date) : undefined,
+      })
       await recalculateBankSnapshots(tx, bankId)
       if (body.bankId && body.bankId !== current.bankId) {
         await recalculateBankSnapshots(tx, current.bankId)
@@ -414,6 +421,7 @@ export class BankEntryService {
     await prisma.$transaction(async (tx) => {
       await lockBankRow(tx, current.bankId)
       await bankEntryRepository.softDelete(id, tx)
+      await softDeleteSecondaryBillsForEntries(tx, [id], { onSettled: 'block' })
       await recalculateBankSnapshots(tx, current.bankId)
     })
 

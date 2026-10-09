@@ -298,12 +298,12 @@ describe('Sheet1 classify', () => {
     if (outcome.kind === 'ok') expect(outcome.value.bankId).toBe('bank-kotak')
   })
 
-  it('skips in-file duplicates', () => {
+  it('imports repeated rows with the same Date+Party+Amount+Bank as separate entries', () => {
     const keys = new Set<string>()
     const first = classifySheet1Row(raw(4, baseCells), masters(), keys)
     const second = classifySheet1Row(raw(5, { ...baseCells, 'Sr.No': '2' }), masters(), keys)
     expect(first.kind).toBe('ok')
-    expect(second.kind).toBe('skip')
+    expect(second.kind).toBe('ok')
   })
 
   it('resolves category and subcategory by name', () => {
