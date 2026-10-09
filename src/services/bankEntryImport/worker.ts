@@ -7,6 +7,7 @@ import { importJobRepository } from '../../repositories/importJob.repository.js'
 import { storedFileRepository } from '../../repositories/storedFile.repository.js'
 import { parseDateOnly, round2, signedAmount, decimalToNumber } from '../../shared/finance/money.js'
 import { billStatusFor, computeBill } from '../bill/computeBill.js'
+import { softDeleteSecondaryBillsForEntries } from '../bill/secondaryBill.js'
 import { bankEntryService } from '../bankEntry.service.js'
 import { bankEntryRepository } from '../../repositories/bankEntry.repository.js'
 import { cashEntryRepository } from '../../repositories/cashEntry.repository.js'
@@ -32,7 +33,6 @@ import { mapRawToSheet1 } from './mapping.js'
 import {
   checkSrNoDuplicates,
   classifySheet1Row,
-  findDbDuplicate,
   type MasterLookupMaps,
 } from './validate.js'
 import {
@@ -309,6 +309,7 @@ async function rollbackJobEntries(jobId: string, excelRows?: number[] | null): P
         where: { id: { in: entryIds } },
         data: { deletedAt: new Date() },
       })
+      await softDeleteSecondaryBillsForEntries(tx, entryIds, { onSettled: 'skip' })
       for (const bankId of bankIds) await recalculateBankSnapshots(tx, bankId)
     }
 
@@ -360,7 +361,8 @@ async function rollbackJobEntries(jobId: string, excelRows?: number[] | null): P
 
 /**
  * Create a Bill from a Secondary row. Commission is left at 0 so the user
- * can enter it later on the bill. P&L only picks up commission after that.
+ * can enter it later on the bill. P&L only picks up commission after that;
+ * Balance Sheet Secondary Asset = net − commission. Commission is always on Net.
  */
 async function createSecondaryBillFromImport(
   row: ValidatedSecondaryRow,
@@ -368,40 +370,31 @@ async function createSecondaryBillFromImport(
   districtId: string | null,
   mainSiteName: string | null,
   createdById: string | null,
+  bankEntryId: string,
   tx: Prisma.TransactionClient,
 ): Promise<string> {
   const netAmount = round2(row.amount)
-  const math = computeBill({
-    netAmount,
-    gstPercent: 0,
-    commissionPercent: 0,
-    tdsPercent: 0,
-    commissionBase: 'total',
-  })
+  const math = computeBill({ netAmount, commissionPercent: 0 })
   const status = billStatusFor(math.initialDueAmount, math.initialDueAmount)
   const bill = await tx.bill.create({
     data: {
       direction: 'inward',
       date: parseDateOnly(row.date),
-      billNumber: `BNK-SEC-${row.date}-${row.srNo || row.excelRow}`,
-      reference: null,
+      reference: `BNK-SEC-${row.date}-${row.srNo || row.excelRow}`,
       agencyId,
       districtId,
       siteName: mainSiteName || row.siteName?.trim() || null,
       itemName: row.particular || row.detailsT || null,
       netAmount,
-      gstPercent: 0,
-      gstAmount: math.gstAmount,
       totalAmount: math.totalAmount,
       commissionPercent: 0,
       commissionAmount: math.commissionAmount,
-      commissionBase: 'total',
-      tdsPercent: 0,
-      tdsAmount: math.tdsAmount,
       billKind: 'purchase',
       initialDueAmount: math.initialDueAmount,
       remainingAmount: math.initialDueAmount,
       status,
+      isSecondary: true,
+      secondaryBankEntryId: bankEntryId,
       createdById,
     },
   })
@@ -959,27 +952,9 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
       }
 
       try {
-        const result = await processInvestmentImportRow(item, existing.createdById ?? null)
-        if (result.skipped) {
-          skippedCount += 1
-          processedRows += 1
-          logFailed.push({
-            excelRow: item.excelRow,
-            srNo: item.srNo,
-            status: 'skipped',
-            reason: 'Duplicate already exists in database',
-          })
-          await importJobRepository.createRows([
-            {
-              jobId,
-              excelRow: item.excelRow,
-              status: 'skipped',
-              reason: 'Duplicate already exists in database',
-              raw: item.raw,
-            },
-          ])
-          continue
-        }
+        const result = await processInvestmentImportRow(item, existing.createdById ?? null, {
+          checkDuplicates: false,
+        })
         successCount += 1
         processedRows += 1
         logSuccess.push({
@@ -1111,6 +1086,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
             party.districtId ?? null,
             mainSiteName,
             existing.createdById ?? null,
+            created.id,
             tx,
           )
 
@@ -1230,7 +1206,6 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
     }
 
     // --- Process normal bank rows ---
-    // DB dup check for bank rows
     const toCreate: ValidatedBankRow[] = []
     for (const item of bankRows) {
       const bankId = item.bankId!
@@ -1241,19 +1216,6 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
         const msg = `Bank Type "${item.bankType}" not resolved`
         logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'failed', reason: msg })
         await importJobRepository.createRows([{ jobId, excelRow: item.excelRow, status: 'failed', reason: msg, raw: item.raw }])
-        continue
-      }
-      const isDup = await findDbDuplicate(prisma, {
-        date: item.date,
-        title: item.title,
-        amount: item.amount,
-        bankId,
-      })
-      if (isDup) {
-        skippedCount += 1
-        processedRows += 1
-        logFailed.push({ excelRow: item.excelRow, srNo: item.srNo, status: 'skipped', reason: 'Duplicate already exists in database' })
-        await importJobRepository.createRows([{ jobId, excelRow: item.excelRow, status: 'skipped', reason: 'Duplicate already exists in database', raw: item.raw }])
         continue
       }
       toCreate.push({ ...item, bankId })
@@ -1340,6 +1302,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
                   reference: item.reference,
                   notes: item.notes,
                   capexOpex: item.capexOpex,
+                  isHtc: item.isHtc,
                 },
                 { tx, createdById: existing.createdById ?? undefined },
               )

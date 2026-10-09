@@ -41,13 +41,12 @@ export class BillReportService {
     const totalCommission = sumNum(agg._sum.commissionAmount)
     const totalInitialDue = sumNum(agg._sum.initialDueAmount)
     const totalRemaining = sumNum(agg._sum.remainingAmount)
-    const totalTds = sumNum(agg._sum.tdsAmount)
     const totalSettled = round2(totalInitialDue - totalRemaining)
-    // Inward KPI pending: net − commission − settled + TDS (matches frontend list KPI)
+    // Inward KPI pending: net − commission − settled (matches frontend list KPI)
     const pending =
       filter.direction === 'outward'
         ? totalRemaining
-        : round2(totalNet - totalCommission - totalSettled + totalTds)
+        : round2(totalNet - totalCommission - totalSettled)
 
     return {
       direction: filter.direction ?? 'inward',

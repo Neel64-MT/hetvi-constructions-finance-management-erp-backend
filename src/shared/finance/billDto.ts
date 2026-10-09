@@ -23,7 +23,6 @@ export interface BillDto {
   id: string
   direction: 'inward' | 'outward'
   date: string
-  billNumber: string
   reference?: string
   agencyId?: string | null
   agencyName?: string
@@ -32,14 +31,9 @@ export interface BillDto {
   siteName?: string | null
   itemName?: string | null
   netAmount: number
-  gstPercent: number
-  gstAmount: number
   totalAmount: number
   commissionPercent: number
   commissionAmount: number
-  commissionBase: 'net' | 'total'
-  tdsPercent: number
-  tdsAmount: number
   billKind: 'purchase' | 'service'
   initialDueAmount: number
   remainingAmount: number
@@ -47,6 +41,7 @@ export interface BillDto {
   outstandingAmount: number
   status: 'open' | 'partial' | 'closed'
   refundApply: boolean
+  isSecondary: boolean
   notes?: string
   settlements?: BillSettlementDto[]
   createdAt: string
@@ -90,7 +85,6 @@ export function mapBill(
     id: row.id,
     direction: row.direction,
     date: formatDateOnly(row.date),
-    billNumber: row.billNumber,
     reference: row.reference ?? undefined,
     agencyId: row.agencyId,
     agencyName: row.agency?.name,
@@ -99,14 +93,9 @@ export function mapBill(
     siteName: row.siteName,
     itemName: row.itemName,
     netAmount: decimalToNumber(row.netAmount),
-    gstPercent: decimalToNumber(row.gstPercent),
-    gstAmount: decimalToNumber(row.gstAmount),
     totalAmount: decimalToNumber(row.totalAmount),
     commissionPercent: decimalToNumber(row.commissionPercent),
     commissionAmount: decimalToNumber(row.commissionAmount),
-    commissionBase: row.commissionBase,
-    tdsPercent: decimalToNumber(row.tdsPercent),
-    tdsAmount: decimalToNumber(row.tdsAmount),
     billKind: row.billKind,
     initialDueAmount: initialDue,
     remainingAmount: remaining,
@@ -114,6 +103,7 @@ export function mapBill(
     outstandingAmount: remaining,
     status: row.status,
     refundApply: row.refundApply,
+    isSecondary: row.isSecondary,
     notes: row.notes ?? undefined,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

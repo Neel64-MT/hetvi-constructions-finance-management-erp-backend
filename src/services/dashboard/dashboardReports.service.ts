@@ -34,6 +34,7 @@ export interface DashboardBalanceSheetDto {
   fixedAssets: DashboardReportSectionDto
   balances: DashboardReportSectionDto
   loansGiven: DashboardReportSectionDto
+  secondaryAssets: DashboardReportSectionDto
   totalAssets: number
   balanced: boolean
   difference: number
@@ -50,6 +51,91 @@ export const PNL_COMMISSION_ID = PNL_MISCELLANEOUS_ID
 export const PNL_COMMISSION_NAME = PNL_MISCELLANEOUS_NAME
 /** Balance Sheet section: investment payouts in the selected date range (not a FA register). */
 export const BS_INVESTMENT_PAYOUTS_TITLE = 'Investment Payouts'
+export const BS_SECONDARY_ASSET_TITLE = 'Secondary Asset'
+export const BS_UNASSIGNED_PARTY_ID = '__bs_unassigned_party__'
+
+type SecondaryAssetBill = {
+  agencyId: string | null
+  agency: { name: string } | null
+  netAmount: { toNumber(): number }
+  commissionAmount: { toNumber(): number }
+}
+
+/**
+ * Secondary Asset per party = Σ(bill Net Amount − Commission).
+ * Commission itself is P&L (Miscellaneous Expense), so the two never overlap.
+ */
+export function secondaryAssetLines(bills: SecondaryAssetBill[]): DashboardReportLineDto[] {
+  const totals = new Map<string, { name: string; value: number }>()
+  for (const bill of bills) {
+    const key = bill.agencyId ?? BS_UNASSIGNED_PARTY_ID
+    const row = totals.get(key) ?? { name: bill.agency?.name ?? 'Unassigned', value: 0 }
+    row.value = round2(row.value + decimalToNumber(bill.netAmount) - decimalToNumber(bill.commissionAmount))
+    totals.set(key, row)
+  }
+  return [...totals.entries()]
+    .map(([id, row]) => ({ id, name: row.name, value: row.value }))
+    .sort((a, b) => b.value - a.value)
+}
+
+export const BS_HTC_LINE_ID = 'htc'
+export const BS_HTC_LINE_NAME = 'HTC'
+
+type HtcFlowGroup = {
+  flowType: 'income' | 'expense' | null
+  _sum: { amount: { toNumber(): number } | null }
+  _count: { _all: number }
+}
+
+/** Loan / Advance line for Type = HTC bank entries: Σ Expense − Σ Income. Null when there are none. */
+export function htcLoanAdvanceLine(groups: HtcFlowGroup[]): DashboardReportLineDto | null {
+  if (!groups.some((g) => g._count._all > 0)) return null
+  let value = 0
+  for (const g of groups) {
+    const amount = g._sum.amount ? decimalToNumber(g._sum.amount) : 0
+    if (g.flowType === 'expense') value += amount
+    else if (g.flowType === 'income') value -= amount
+  }
+  return { id: BS_HTC_LINE_ID, name: BS_HTC_LINE_NAME, value: round2(value) }
+}
+
+/** Ledger categories that are deposits / loans: Balance Sheet (Loan / Advance) only, never P&L. */
+export const BS_LOAN_ADVANCE_CATEGORY_NAMES = ['fdr', 'unsecured loans'] as const
+
+export function isLoanAdvanceCategoryName(name: string | null | undefined): boolean {
+  const key = (name ?? '').trim().toLowerCase()
+  return (BS_LOAN_ADVANCE_CATEGORY_NAMES as readonly string[]).includes(key)
+}
+
+type LoanAdvanceCategoryGroup = {
+  categoryId: string | null
+  flowType: 'income' | 'expense' | null
+  entryType: 'credit' | 'debit'
+  _sum: { amount: { toNumber(): number } | null }
+}
+
+/** One Loan / Advance line per category: Σ Expense − Σ Income (same rule as HTC). */
+export function loanAdvanceCategoryLines(
+  groups: LoanAdvanceCategoryGroup[],
+  categoryNames: Map<string, string>,
+): DashboardReportLineDto[] {
+  const totals = new Map<string, number>()
+  for (const g of groups) {
+    if (!g.categoryId) continue
+    const amount = g._sum.amount ? decimalToNumber(g._sum.amount) : 0
+    let delta = 0
+    if (g.flowType === 'expense' && g.entryType === 'debit') delta = amount
+    else if (g.flowType === 'income' && g.entryType === 'credit') delta = -amount
+    else continue
+    totals.set(g.categoryId, round2((totals.get(g.categoryId) ?? 0) + delta))
+  }
+  return [...totals.entries()].map(([categoryId, value]) => ({
+    id: categoryId,
+    categoryId,
+    name: categoryNames.get(categoryId) ?? 'Loan / Advance',
+    value,
+  }))
+}
 
 type DateRange = { fromDate: string; toDate: string }
 type SiteRef = { id: string; name: string }
@@ -65,12 +151,12 @@ function dateRangeWhere(range: DateRange): Prisma.DateTimeFilter {
   }
 }
 
-function operatingLedgerWhere(range: DateRange) {
+function operatingLedgerWhere(date: Prisma.DateTimeFilter) {
   return {
     deletedAt: null,
     entryClass: 'operating' as const,
     source: { notIn: ['loan' as const, 'investment' as const] },
-    date: dateRangeWhere(range),
+    date,
   }
 }
 
@@ -78,12 +164,32 @@ function operatingLedgerWhere(range: DateRange) {
  * Operating P&L ledger rows: all income; expenses only when not tied to a Secondary site.
  * Secondary ledger expense is replaced by Bill Register commission (Miscellaneous Expense).
  */
-function operatingPnlWhereExcludingSecondaryExpense(range: DateRange) {
+function operatingPnlWhereExcludingSecondaryExpense(date: Prisma.DateTimeFilter) {
   return {
-    ...operatingLedgerWhere(range),
+    ...operatingLedgerWhere(date),
     OR: [
       { flowType: 'income' as const },
       { flowType: 'expense' as const, refSiteId: null },
+    ],
+  }
+}
+
+/**
+ * Bank variant: a Type = Second/Secondary entry mapped to a main site has no refSiteId,
+ * but its live Secondary bill still moves it to Secondary Asset + commission.
+ * Type = HTC entries are Balance Sheet (Loan / Advance) only.
+ */
+function bankPnlWhereExcludingSecondaryExpense(date: Prisma.DateTimeFilter): Prisma.BankEntryWhereInput {
+  return {
+    ...operatingLedgerWhere(date),
+    isHtc: false,
+    OR: [
+      { flowType: 'income' },
+      {
+        flowType: 'expense',
+        refSiteId: null,
+        NOT: { secondaryBill: { is: { deletedAt: null } } },
+      },
     ],
   }
 }
@@ -238,7 +344,7 @@ export class DashboardReportsService {
   }
 
   private async getPnlBySite(range: DateRange): Promise<DashboardPnlDto> {
-    const where = operatingPnlWhereExcludingSecondaryExpense(range)
+    const where = operatingPnlWhereExcludingSecondaryExpense(dateRangeWhere(range))
     const [sites, cashGroups, bankGroups, categories] = await Promise.all([
       prisma.site.findMany({
         where: { deletedAt: null, status: 'active' },
@@ -252,7 +358,7 @@ export class DashboardReportsService {
       }),
       prisma.bankEntry.groupBy({
         by: ['siteId', 'flowType', 'entryType', 'categoryId'],
-        where,
+        where: bankPnlWhereExcludingSecondaryExpense(dateRangeWhere(range)),
         _sum: { amount: true },
       }),
       prisma.category.findMany({
@@ -286,6 +392,7 @@ export class DashboardReportsService {
     }
 
     const applyRow = (row: PnlLedgerGroup, siteKey: string) => {
+      if (isLoanAdvanceCategoryName(row.categoryId ? categoryNames.get(row.categoryId) : null)) return
       const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
       ensureSite(siteKey)
       if (row.flowType === 'income' && row.entryType === 'credit') {
@@ -345,7 +452,7 @@ export class DashboardReportsService {
     const siteFilter =
       siteId === PNL_UNASSIGNED_SITE_ID ? { siteId: null } : { siteId }
     const ledgerWhere = {
-      ...operatingPnlWhereExcludingSecondaryExpense(range),
+      ...operatingPnlWhereExcludingSecondaryExpense(dateRangeWhere(range)),
       ...siteFilter,
     }
 
@@ -357,7 +464,7 @@ export class DashboardReportsService {
       }),
       prisma.bankEntry.groupBy({
         by: ['categoryId', 'flowType', 'entryType'],
-        where: ledgerWhere,
+        where: { ...bankPnlWhereExcludingSecondaryExpense(dateRangeWhere(range)), ...siteFilter },
         _sum: { amount: true },
       }),
       prisma.category.findMany({
@@ -392,8 +499,9 @@ export class DashboardReportsService {
 
     for (const row of [...groups, ...bankGroups]) {
       const amount = row._sum.amount ? decimalToNumber(row._sum.amount) : 0
+      const catName = row.categoryId ? categoryNames.get(row.categoryId) : null
+      if (isLoanAdvanceCategoryName(catName)) continue
       if (row.flowType === 'income' && row.entryType === 'credit') {
-        const catName = row.categoryId ? categoryNames.get(row.categoryId) : null
         // Ledger "Commission" category → Miscellaneous Expense (not Income).
         if (isCommissionCategoryName(catName)) {
           miscellaneousExpense = round2(miscellaneousExpense + amount)
@@ -441,7 +549,7 @@ export class DashboardReportsService {
   async getBalanceSheet(range: DateRange): Promise<DashboardBalanceSheetDto> {
     const activeLoanWhere = { deletedAt: null, status: 'active' as const }
 
-    const [balances, pnl, investors, investments, invTxs, loans, banks, agencies, vendors] =
+    const [balances, pnl, investors, investments, invTxs, loans, banks, agencies, vendors, secondaryBills, htcGroups] =
       await Promise.all([
         openingBalanceService.getSummaryAsOf(range.toDate),
         this.getPnlBySite(range),
@@ -481,7 +589,58 @@ export class DashboardReportsService {
           where: { deletedAt: null, status: 'active' },
           select: { id: true, name: true },
         }),
+        // Linked entries are kept out of P&L by this live bill (see bankPnlWhereExcludingSecondaryExpense).
+        prisma.bill.findMany({
+          where: {
+            deletedAt: null,
+            isSecondary: true,
+            date: dateRangeWhere(range),
+            OR: [
+              { secondaryBankEntryId: null },
+              { secondaryBankEntry: { deletedAt: null } },
+            ],
+          },
+          select: {
+            agencyId: true,
+            agency: { select: { name: true } },
+            netAmount: true,
+            commissionAmount: true,
+          },
+        }),
+        // Running balance up to the report date, like loan outstanding.
+        prisma.bankEntry.groupBy({
+          by: ['flowType'],
+          where: { deletedAt: null, isHtc: true, date: { lte: parseDateOnly(range.toDate) } },
+          _sum: { amount: true },
+          _count: { _all: true },
+        }),
       ])
+
+    const loanAdvanceCategories = (await prisma.category.findMany({
+      where: { deletedAt: null },
+      select: { id: true, name: true },
+    })).filter((c) => isLoanAdvanceCategoryName(c.name))
+    const loanAdvanceCategoryIds = loanAdvanceCategories.map((c) => c.id)
+    // Running balance up to the report date, like HTC.
+    const loanAdvanceDate: Prisma.DateTimeFilter = { lte: parseDateOnly(range.toDate) }
+    const [cashLoanAdvanceGroups, bankLoanAdvanceGroups] = await Promise.all([
+      prisma.cashEntry.groupBy({
+        by: ['categoryId', 'flowType', 'entryType'],
+        where: {
+          ...operatingPnlWhereExcludingSecondaryExpense(loanAdvanceDate),
+          categoryId: { in: loanAdvanceCategoryIds },
+        },
+        _sum: { amount: true },
+      }),
+      prisma.bankEntry.groupBy({
+        by: ['categoryId', 'flowType', 'entryType'],
+        where: {
+          ...bankPnlWhereExcludingSecondaryExpense(loanAdvanceDate),
+          categoryId: { in: loanAdvanceCategoryIds },
+        },
+        _sum: { amount: true },
+      }),
+    ])
 
     const profit = pnl.profit // same P&L figure shown on Profit & Loss
     const investorNames = new Map(investors.map((i) => [i.id, i.name]))
@@ -567,6 +726,14 @@ export class DashboardReportsService {
         })),
       partyNames,
     )
+    const htcLine = htcLoanAdvanceLine(htcGroups)
+    if (htcLine) loansGivenLines.push(htcLine)
+    loansGivenLines.push(
+      ...loanAdvanceCategoryLines(
+        [...cashLoanAdvanceGroups, ...bankLoanAdvanceGroups],
+        new Map(loanAdvanceCategories.map((c) => [c.id, c.name])),
+      ),
+    )
 
     const capitalTotal = sectionTotal(capitalLines)
     const bankLoansTotal = sectionTotal(bankCcLines)
@@ -574,9 +741,11 @@ export class DashboardReportsService {
     const fixedAssetsTotal = sectionTotal(fixedAssetLines)
     const balancesTotal = sectionTotal(balanceLines)
     const loansGivenTotal = sectionTotal(loansGivenLines)
+    const secondaryAssetLinesList = secondaryAssetLines(secondaryBills)
+    const secondaryAssetsTotal = sectionTotal(secondaryAssetLinesList)
 
     const totalLiabilities = round2(capitalTotal + bankLoansTotal + partyLoansTotal + profit)
-    const totalAssets = round2(fixedAssetsTotal + balancesTotal + loansGivenTotal)
+    const totalAssets = round2(fixedAssetsTotal + balancesTotal + loansGivenTotal + secondaryAssetsTotal)
     const difference = round2(totalAssets - totalLiabilities)
 
     return {
@@ -588,6 +757,11 @@ export class DashboardReportsService {
       fixedAssets: { title: BS_INVESTMENT_PAYOUTS_TITLE, lines: fixedAssetLines, total: fixedAssetsTotal },
       balances: { title: 'Balance', lines: balanceLines, total: balancesTotal },
       loansGiven: { title: 'Loan / Advance', lines: loansGivenLines, total: loansGivenTotal },
+      secondaryAssets: {
+        title: BS_SECONDARY_ASSET_TITLE,
+        lines: secondaryAssetLinesList,
+        total: secondaryAssetsTotal,
+      },
       totalAssets,
       balanced: Math.abs(difference) < 0.01,
       difference,

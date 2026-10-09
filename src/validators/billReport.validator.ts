@@ -18,7 +18,7 @@ export const billReportListQuerySchema = billReportFilterSchema
   .merge(paginationSchema)
   .extend({
     status: billStatusSchema.optional(),
-    sortBy: z.enum(['createdAt', 'date', 'billNumber', 'netAmount', 'remainingAmount']).default('createdAt'),
+    sortBy: z.enum(['createdAt', 'date', 'netAmount', 'remainingAmount']).default('createdAt'),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   })
   .strict()

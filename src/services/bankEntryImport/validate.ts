@@ -8,14 +8,15 @@ import {
 } from './sheet1Helpers.js'
 import { mapRawToSheet1 } from './mapping.js'
 import {
+  BANK_IMPORT_TYPE_HTC,
   BANK_IMPORT_TYPE_INVESTMENT,
   BANK_IMPORT_TYPE_INVESTOR,
   BANK_IMPORT_TYPE_LOAN,
-  BANK_IMPORT_TYPE_SECONDARY,
   BANK_IMPORT_TYPE_SITE,
   BANK_IMPORT_TYPE_TRF,
   BANK_IMPORT_TYPE_UPAD,
   DEFAULT_CASH_SKIP_KEYWORDS,
+  isSecondaryRowType,
 } from './types.js'
 import type {
   ImportRawRow,
@@ -185,7 +186,7 @@ export function isUpadExcelRow(mapped: Sheet1MappedRow): boolean {
 export function classifySheet1Row(
   raw: ImportRawRow,
   masters: MasterLookupMaps,
-  fileDupKeys: Set<string>,
+  _fileDupKeys: Set<string>,
   unresolvedBankMap: Map<string, UnresolvedBankAlias> = new Map(),
   unresolvedVendorMap: Map<string, UnresolvedVendorAlias> = new Map(),
   unresolvedSecondaryMap: Map<string, UnresolvedSecondarySiteAlias> = new Map(),
@@ -331,18 +332,6 @@ export function classifySheet1Row(
       }
     }
 
-    const invDup = `investment|${date}|${norm(entityKey)}|${amount}|${operation}|${isUpad ? 'upad' : 'investment'}|${norm(mapped.bankType)}`
-    if (fileDupKeys.has(invDup)) {
-      return {
-        kind: 'skip',
-        excelRow: raw.excelRow,
-        reason: 'Duplicate Investment/UPAD in file',
-        raw: raw.cells,
-        mapped,
-      }
-    }
-    fileDupKeys.add(invDup)
-
     const bankId = resolveBank(mapped.bankType, masters)
     if (!bankId) {
       bumpBankUnresolved(unresolvedBankMap, mapped.bankType, raw.excelRow)
@@ -388,12 +377,6 @@ export function classifySheet1Row(
 
   // ---- TRF rows ----
   if (rowTypeLower === BANK_IMPORT_TYPE_TRF) {
-    const dupKey = `trf|${date}|${norm(mapped.partyName)}|${amount}|${norm(mapped.bankType)}`
-    if (fileDupKeys.has(dupKey)) {
-      return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate TRF in file', raw: raw.cells, mapped }
-    }
-    fileDupKeys.add(dupKey)
-
     const value: ValidatedTrfRow = {
       kind: 'trf',
       excelRow: raw.excelRow,
@@ -411,7 +394,7 @@ export function classifySheet1Row(
   }
 
   // ---- Secondary rows ----
-  if (rowTypeLower === BANK_IMPORT_TYPE_SECONDARY) {
+  if (isSecondaryRowType(rowTypeLower)) {
     // Secondary must be an expense
     if (operation !== 'expense') {
       return {
@@ -424,12 +407,6 @@ export function classifySheet1Row(
       }
     }
 
-    const dupKey = `sec|${date}|${norm(mapped.partyName)}|${amount}|${norm(mapped.bankType)}`
-    if (fileDupKeys.has(dupKey)) {
-      return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate Secondary in file', raw: raw.cells, mapped }
-    }
-    fileDupKeys.add(dupKey)
-
     // Party resolve (Secondary rows need vendor/agency for the Bill)
     const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
     if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
@@ -439,12 +416,18 @@ export function classifySheet1Row(
     let secondarySiteId: string | undefined
     let mainSiteName: string | undefined
     let siteId: string | undefined
+    // Secondary Sites master first, then the main Sites master; the Type only selects the flow.
     if (mapped.siteName.trim()) {
-      const ss = masters.secondarySitesByName.get(norm(mapped.siteName))
+      const siteKey = norm(mapped.siteName)
+      const ss = masters.secondarySitesByName.get(siteKey)
+      const main = ss ? undefined : masters.sitesByName?.get(siteKey)
       if (ss) {
         secondarySiteId = ss.id
         mainSiteName = ss.mainSiteName
         siteId = ss.siteId
+      } else if (main) {
+        mainSiteName = main.name
+        siteId = main.id
       } else {
         bumpSecondaryUnresolved(unresolvedSecondaryMap, mapped.siteName, raw.excelRow)
       }
@@ -493,12 +476,6 @@ export function classifySheet1Row(
       }
     }
 
-    const dupKey = `loan|${date}|${norm(loanTitle)}|${amount}|${norm(mapped.bankType)}|${operation}`
-    if (fileDupKeys.has(dupKey)) {
-      return { kind: 'skip', excelRow: raw.excelRow, reason: 'Duplicate Loan in file', raw: raw.cells, mapped }
-    }
-    fileDupKeys.add(dupKey)
-
     const partyLookup = mapped.partyName.trim() || loanTitle
     const party = resolveLoanPartyResolution(partyLookup, masters.vendorMaps)
     if (!party.agencyId && !party.vendorId) {
@@ -528,33 +505,24 @@ export function classifySheet1Row(
   }
 
   // ---- Normal bank rows (Site, Investor, Entry, blank, ...) ----
-  const bankKey = norm(mapped.bankType)
-  const dupKey = `${date}|${norm(mapped.partyName)}|${amount}|${bankKey}`
-  if (fileDupKeys.has(dupKey)) {
-    return {
-      kind: 'skip',
-      excelRow: raw.excelRow,
-      reason: 'Duplicate in file (Date+Party+Amount+Bank Type)',
-      raw: raw.cells,
-      mapped,
-    }
-  }
-  fileDupKeys.add(dupKey)
-
   // Party resolve for bank rows (optional — if unmatched, pause)
   const party = resolvePartyResolution(mapped.partyName, masters.vendorMaps)
   if (!isPartyMasterResolved(mapped.partyName, masters.vendorMaps)) {
     bumpVendorUnresolved(unresolvedVendorMap, mapped.partyName, raw.excelRow)
   }
 
+  const isHtc = rowTypeLower === BANK_IMPORT_TYPE_HTC
+
   // Auto-link: Party matches an active loan and direction is a repayment → Loan register
   const loanParty = resolveLoanPartyResolution(mapped.partyName, masters.vendorMaps)
-  const loanMatch = matchActiveLoanForRepayment(masters.activeLoans ?? [], {
-    partyName: mapped.partyName,
-    operation,
-    vendorId: loanParty.vendorId,
-    agencyId: loanParty.agencyId,
-  })
+  const loanMatch = isHtc
+    ? undefined
+    : matchActiveLoanForRepayment(masters.activeLoans ?? [], {
+        partyName: mapped.partyName,
+        operation,
+        vendorId: loanParty.vendorId,
+        agencyId: loanParty.agencyId,
+      })
   if (loanMatch) {
     const notes = mapped.detailsT ? `Subtitle: ${mapped.detailsT}` : undefined
     const loanValue: ValidatedLoanRow = {
@@ -622,10 +590,10 @@ export function classifySheet1Row(
     }
   }
 
-  // Site Name → siteId only when Type = Site (Secondary handled in its own branch)
+  // Site Name → siteId only when Type = Site or HTC (Secondary handled in its own branch)
   let siteId: string | undefined
   let refSiteId: string | undefined
-  if (rowTypeLower === BANK_IMPORT_TYPE_SITE && mapped.siteName.trim()) {
+  if ((rowTypeLower === BANK_IMPORT_TYPE_SITE || isHtc) && mapped.siteName.trim()) {
     const siteKey = norm(mapped.siteName)
     const main = masters.sitesByName?.get(siteKey)
     if (main) {
@@ -662,30 +630,8 @@ export function classifySheet1Row(
     reference: reference?.slice(0, 128),
     notes: notes?.slice(0, 4000),
     capexOpex,
+    ...(isHtc ? { isHtc: true } : {}),
     raw: raw.cells,
   }
   return { kind: 'ok', value, mapped }
-}
-
-export async function findDbDuplicate(
-  prismaLike: {
-    bankEntry: {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      findFirst: (args: any) => Promise<{ id: string } | null>
-    }
-  },
-  opts: { date: string; title: string; amount: number; bankId: string },
-): Promise<boolean> {
-  const row = await prismaLike.bankEntry.findFirst({
-    where: {
-      deletedAt: null,
-      bankId: opts.bankId,
-      date: new Date(`${opts.date}T00:00:00.000Z`),
-      title: { equals: opts.title, mode: 'insensitive' },
-      amount: opts.amount,
-      source: 'import',
-    },
-    select: { id: true },
-  })
-  return row != null
 }

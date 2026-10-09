@@ -64,16 +64,6 @@ export class BillRepository {
     return client.bill.findFirst({ where: { id, ...active } })
   }
 
-  findByBillNumber(billNumber: string, excludeId?: string): Promise<Bill | null> {
-    return prisma.bill.findFirst({
-      where: {
-        ...active,
-        billNumber: { equals: billNumber, mode: 'insensitive' },
-        ...(excludeId ? { id: { not: excludeId } } : {}),
-      },
-    })
-  }
-
   create(data: Prisma.BillCreateInput, tx?: Prisma.TransactionClient): Promise<Bill> {
     const client = tx ?? prisma
     return client.bill.create({ data })
@@ -159,7 +149,6 @@ export class BillRepository {
         commissionAmount: true,
         remainingAmount: true,
         initialDueAmount: true,
-        tdsAmount: true,
       },
     })
   }

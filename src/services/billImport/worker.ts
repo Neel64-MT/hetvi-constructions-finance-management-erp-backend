@@ -203,21 +203,15 @@ async function createBillFromImport(
     data: {
       direction: 'inward',
       date: parseDateOnly(row.date),
-      billNumber: row.billNumber,
       reference: row.reference || null,
       agencyId: row.agencyId,
       districtId: row.districtId,
       siteName: row.siteName || null,
       itemName: row.itemName || null,
       netAmount: row.netAmount,
-      gstPercent: row.gstPercent,
-      gstAmount: math.gstAmount,
       totalAmount: math.totalAmount,
       commissionPercent: row.commissionPercent,
       commissionAmount: math.commissionAmount,
-      commissionBase: 'total',
-      tdsPercent: 0,
-      tdsAmount: math.tdsAmount,
       billKind: 'purchase',
       initialDueAmount: math.initialDueAmount,
       remainingAmount: remaining,
@@ -334,12 +328,6 @@ export async function processBillImport(job: QueueJob): Promise<void> {
       loadSiteLookupMaps(siteAliasMap),
     ])
 
-    const dbBills = await prisma.bill.findMany({
-      where: { deletedAt: null },
-      select: { billNumber: true },
-    })
-    const existingBillNumbers = new Set(dbBills.map((b) => b.billNumber.trim().toLowerCase()))
-
     const unresolved = new Map<string, UnresolvedAgenciesBundle['agencies'][number]>()
     const unresolvedSites = new Map<string, UnresolvedAgenciesBundle['sites'][number]>()
     const pendingOk: ValidatedBillImportRow[] = []
@@ -349,7 +337,6 @@ export async function processBillImport(job: QueueJob): Promise<void> {
         raw,
         vendorMaps: masters,
         siteMaps,
-        existingBillNumbers,
         unresolvedVendors: unresolved,
         unresolvedSites,
         partyBillNoIndex,
@@ -385,7 +372,6 @@ export async function processBillImport(job: QueueJob): Promise<void> {
         continue
       }
       pendingOk.push(outcome.value)
-      existingBillNumbers.add(outcome.value.billNumber.trim().toLowerCase())
     }
 
     if (unresolved.size > 0 || unresolvedSites.size > 0) {
