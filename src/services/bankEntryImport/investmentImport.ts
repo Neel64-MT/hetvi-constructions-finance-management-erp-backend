@@ -90,7 +90,9 @@ export type InvestmentImportPersistResult = {
 export async function processInvestmentImportRow(
   row: ValidatedInvestmentImportRow,
   createdById: string | null,
+  opts: { checkDuplicates?: boolean } = {},
 ): Promise<InvestmentImportPersistResult> {
+  const checkDuplicates = opts.checkDuplicates ?? true
   if (!row.investorId) {
     throw new ValidationAppError('Investor is not mapped', { investorId: 'Required' })
   }
@@ -121,17 +123,19 @@ export async function processInvestmentImportRow(
 
     let investment = await findOpenInvestment(investorId, tx)
 
-    const dup = await findImportedLedgerDuplicate(
-      {
-        fundingMode,
-        date: row.date,
-        title: label,
-        amount,
-        entryType,
-        bankId: row.bankId,
-      },
-      tx,
-    )
+    const dup = checkDuplicates
+      ? await findImportedLedgerDuplicate(
+          {
+            fundingMode,
+            date: row.date,
+            title: label,
+            amount,
+            entryType,
+            bankId: row.bankId,
+          },
+          tx,
+        )
+      : null
     if (dup) {
       return {
         entryId: dup.id,

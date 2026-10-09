@@ -10,7 +10,7 @@ import { categoryRepository } from '../repositories/category.repository.js'
 import { subCategoryRepository } from '../repositories/subCategory.repository.js'
 import { logFinanceAudit } from '../shared/audit/auditFinance.js'
 import { mapBill, mapSettlement } from '../shared/finance/billDto.js'
-import { parseDateOnly, round2 } from '../shared/finance/money.js'
+import { formatDateOnly, parseDateOnly, round2 } from '../shared/finance/money.js'
 import { ConflictError, NotFoundError, ValidationAppError } from '../shared/exceptions/AppError.js'
 import {
   assertBankDebitAllowed,
@@ -108,7 +108,7 @@ export class BillSettlementService {
     const { categoryId, subCategoryId } = await defaultBillSettlementCategory(bill.direction)
     const entryType = bill.direction === 'inward' ? 'credit' : 'debit'
     const flowType = bill.direction === 'inward' ? 'income' : 'expense'
-    const label = `Bill ${bill.billNumber} — ${body.title || 'settlement'}`
+    const label = `Bill ${bill.reference || formatDateOnly(bill.date)} — ${body.title || 'settlement'}`
 
     const result = await prisma.$transaction(async (tx) => {
       let linkedCashEntryId: string | null = null
@@ -252,7 +252,7 @@ export class BillSettlementService {
     const { categoryId, subCategoryId } = await defaultBillSettlementCategory(bill.direction)
     const entryType = bill.direction === 'inward' ? 'credit' : 'debit'
     const flowType = bill.direction === 'inward' ? 'income' : 'expense'
-    const label = `Bill ${bill.billNumber} — ${body.title || 'settlement'}`
+    const label = `Bill ${bill.reference || formatDateOnly(bill.date)} — ${body.title || 'settlement'}`
 
     const result = await prisma.$transaction(async (tx) => {
       const banksToRecalc = new Set<string>()

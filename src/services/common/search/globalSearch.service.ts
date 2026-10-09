@@ -4,6 +4,7 @@ import { AuditAction } from '../../../enums/auditAction.enum.js'
 import { prisma } from '../../../database/prisma.client.js'
 import { logCommonAudit } from '../../../shared/audit/auditCommon.js'
 import { ValidationAppError } from '../../../shared/exceptions/AppError.js'
+import { formatDateOnly } from '../../../shared/finance/money.js'
 import { logActivity } from '../activity/activityLog.service.js'
 
 export type SearchHit = {
@@ -185,7 +186,6 @@ function ensureDefaultSearchTypes(): void {
         where: {
           deletedAt: null,
           OR: [
-            { billNumber: { contains: q, mode: 'insensitive' } },
             { reference: { contains: q, mode: 'insensitive' } },
             { siteName: { contains: q, mode: 'insensitive' } },
             { itemName: { contains: q, mode: 'insensitive' } },
@@ -193,12 +193,12 @@ function ensureDefaultSearchTypes(): void {
         },
         take: limit,
         orderBy: { date: 'desc' },
-        select: { id: true, billNumber: true, siteName: true, itemName: true, status: true },
+        select: { id: true, date: true, reference: true, siteName: true, itemName: true, status: true },
       })
       return rows.map((r) => ({
         type: 'bills',
         id: r.id,
-        title: r.billNumber,
+        title: r.reference || r.itemName || r.siteName || `Bill ${formatDateOnly(r.date)}`,
         subtitle: r.siteName ?? r.itemName ?? undefined,
         status: r.status,
       }))

@@ -51,7 +51,6 @@ function buildBillWhere(query: ListBillsQuery): Prisma.BillWhereInput {
     ...(search
       ? {
           OR: [
-            { billNumber: { contains: search, mode: 'insensitive' as const } },
             { reference: { contains: search, mode: 'insensitive' as const } },
             { notes: { contains: search, mode: 'insensitive' as const } },
             { siteName: { contains: search, mode: 'insensitive' as const } },
@@ -83,21 +82,9 @@ export class BillService {
   }
 
   async create(body: CreateBillBody, req: Request) {
-    const billNumber = body.billNumber.trim()
-    await this.assertUniqueBillNumber(billNumber)
-
     const billKind = body.billKind
-    const tdsPercent = body.tdsPercent ?? 0
-    const gstPercent = body.gstPercent ?? 0
     const commissionPercent = body.commissionPercent ?? 0
-    const commissionBase = body.commissionBase ?? 'total'
-    const math = computeBill({
-      netAmount: body.netAmount,
-      gstPercent,
-      commissionPercent,
-      tdsPercent,
-      commissionBase,
-    })
+    const math = computeBill({ netAmount: body.netAmount, commissionPercent })
 
     try {
       assertAmountsWithinTolerance(body, math, body.netAmount)
@@ -116,21 +103,15 @@ export class BillService {
     const created = await billRepository.create({
       direction,
       date: parseDateOnly(body.date),
-      billNumber,
       reference: body.reference?.trim() || null,
       agency: geo.agencyId ? { connect: { id: geo.agencyId } } : undefined,
       district: geo.districtId ? { connect: { id: geo.districtId } } : undefined,
       siteName: body.siteName?.trim() || null,
       itemName: body.itemName?.trim() || null,
       netAmount: round2(body.netAmount),
-      gstPercent,
-      gstAmount: math.gstAmount,
       totalAmount: math.totalAmount,
       commissionPercent,
       commissionAmount: math.commissionAmount,
-      commissionBase,
-      tdsPercent,
-      tdsAmount: math.tdsAmount,
       billKind,
       initialDueAmount: math.initialDueAmount,
       remainingAmount: math.initialDueAmount,
@@ -142,7 +123,7 @@ export class BillService {
 
     const row = await billRepository.findById(created.id)
     await logFinanceAudit(req, AuditAction.BILLS_CREATE, 'bill', created.id, {
-      billNumber,
+      netAmount: round2(body.netAmount),
       status,
     })
     return mapBill(row!)
@@ -157,35 +138,26 @@ export class BillService {
       throw new ConflictError('Bill date cannot be changed when settlements exist')
     }
 
-    const billNumber = body.billNumber !== undefined ? body.billNumber.trim() : current.billNumber
-    if (body.billNumber !== undefined) {
-      await this.assertUniqueBillNumber(billNumber, id)
-    }
-
     const billKind = body.billKind ?? current.billKind
     const netAmount =
       body.netAmount !== undefined ? body.netAmount : current.netAmount.toNumber()
-    const gstPercent =
-      body.gstPercent !== undefined ? body.gstPercent : current.gstPercent.toNumber()
     const commissionPercent =
       body.commissionPercent !== undefined
         ? body.commissionPercent
         : current.commissionPercent.toNumber()
-    const commissionBase =
-      body.commissionBase !== undefined ? body.commissionBase : current.commissionBase
-    const tdsPercent =
-      body.tdsPercent !== undefined ? body.tdsPercent : current.tdsPercent.toNumber()
 
-    const math = computeBill({ netAmount, gstPercent, commissionPercent, tdsPercent, commissionBase })
+    const math = computeBill({ netAmount, commissionPercent })
+    if (current.isSecondary && math.commissionAmount > round2(netAmount) + 0.0001) {
+      throw new ValidationAppError('Commission cannot exceed Net Amount', {
+        commissionAmount: `Must be at most ${round2(netAmount)}`,
+      })
+    }
 
     try {
       assertAmountsWithinTolerance(
         {
           netAmount: body.netAmount,
-          gstAmount: body.gstAmount,
-          totalAmount: body.totalAmount,
           commissionAmount: body.commissionAmount,
-          tdsAmount: body.tdsAmount,
           initialDueAmount: body.initialDueAmount,
         },
         math,
@@ -216,21 +188,15 @@ export class BillService {
 
     await billRepository.update(id, {
       ...(body.date !== undefined ? { date: parseDateOnly(body.date) } : {}),
-      billNumber,
       ...(body.reference !== undefined ? { reference: body.reference?.trim() || null } : {}),
       agency: geo.agencyId ? { connect: { id: geo.agencyId } } : { disconnect: true },
       district: geo.districtId ? { connect: { id: geo.districtId } } : { disconnect: true },
       ...(body.siteName !== undefined ? { siteName: body.siteName?.trim() || null } : {}),
       ...(body.itemName !== undefined ? { itemName: body.itemName?.trim() || null } : {}),
       netAmount: round2(netAmount),
-      gstPercent,
-      gstAmount: math.gstAmount,
       totalAmount: math.totalAmount,
       commissionPercent,
       commissionAmount: math.commissionAmount,
-      commissionBase,
-      tdsPercent,
-      tdsAmount: math.tdsAmount,
       billKind,
       initialDueAmount: math.initialDueAmount,
       remainingAmount: remaining,
@@ -307,7 +273,7 @@ export class BillService {
     })
 
     await logFinanceAudit(req, AuditAction.BILLS_DELETE, 'bill', id, {
-      billNumber: current.billNumber,
+      netAmount: current.netAmount.toNumber(),
       fromStatus: current.status,
     })
   }
@@ -367,13 +333,6 @@ export class BillService {
     const updated = await billRepository.findById(billId, tx)
     if (!updated) throw new NotFoundError('Bill not found')
     return updated
-  }
-
-  private async assertUniqueBillNumber(billNumber: string, excludeId?: string) {
-    const existing = await billRepository.findByBillNumber(billNumber, excludeId)
-    if (existing) {
-      throw new ConflictError('Bill number already exists', { billNumber })
-    }
   }
 }
 

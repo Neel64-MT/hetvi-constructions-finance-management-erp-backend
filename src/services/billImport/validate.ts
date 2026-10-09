@@ -2,7 +2,7 @@ import {
   parsePositiveAmount,
   parseSheet1Date,
 } from '../common/import/excelCells.js'
-import { computeBill, netFromInclusiveTotal } from '../bill/computeBill.js'
+import { computeBill } from '../bill/computeBill.js'
 import { round2 } from '../../shared/finance/money.js'
 import {
   buildPartyBillNoDateIndex,
@@ -19,7 +19,6 @@ import {
 } from './agencyResolve.js'
 import { resolveSite, type SiteLookupMaps } from './siteResolve.js'
 import type { ImportRawRow, UnresolvedAgencyAlias, ValidatedBillImportRow } from './types.js'
-import { DEFAULT_BILL_GST_PERCENT } from './types.js'
 
 export type BillRowOutcome =
   | { kind: 'skip'; excelRow: number; reason: string; raw: Record<string, string> }
@@ -77,7 +76,6 @@ export type ClassifyBillRowInput = {
   raw: ImportRawRow
   vendorMaps: VendorLookupMaps
   siteMaps: SiteLookupMaps
-  existingBillNumbers: Set<string>
   unresolvedVendors: Map<string, UnresolvedAgencyAlias>
   unresolvedSites: Map<string, UnresolvedAgencyAlias>
   partyBillNoIndex: PartyBillNoDateIndex
@@ -88,7 +86,6 @@ export function classifyBillRegisterRow(input: ClassifyBillRowInput): BillRowOut
     raw,
     vendorMaps: maps,
     siteMaps,
-    existingBillNumbers,
     unresolvedVendors: unresolved,
     unresolvedSites,
     partyBillNoIndex,
@@ -184,25 +181,8 @@ export function classifyBillRegisterRow(input: ClassifyBillRowInput): BillRowOut
   // Store the master's spelling so site reports group correctly.
   mapped.siteName = site.name
 
-  const billKey = mapped.billNumber.trim().toLowerCase()
-  if (existingBillNumbers.has(billKey)) {
-    return {
-      kind: 'fail',
-      excelRow: raw.excelRow,
-      reason: `Bill number "${mapped.billNumber}" already exists`,
-      field: 'billNo',
-      raw: raw.cells,
-    }
-  }
-
-  const gstPercent = DEFAULT_BILL_GST_PERCENT
-  const netAmount = netFromInclusiveTotal(totalAmount, gstPercent)
-  const math = computeBill({
-    netAmount,
-    gstPercent,
-    commissionPercent: mapped.commissionPercent,
-    tdsPercent: 0,
-  })
+  const netAmount = round2(totalAmount)
+  const math = computeBill({ netAmount, commissionPercent: mapped.commissionPercent })
 
   if (mapped.paidRaw.trim()) {
     const paid = parsePositiveAmount(mapped.paidRaw)
@@ -255,8 +235,7 @@ export function classifyBillRegisterRow(input: ClassifyBillRowInput): BillRowOut
       agencyId: party.agencyId ?? '',
       siteId: site.id,
       districtId: null,
-      netAmount: round2(netAmount),
-      gstPercent,
+      netAmount,
       math,
     },
   }

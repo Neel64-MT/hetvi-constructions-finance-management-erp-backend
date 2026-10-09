@@ -30,15 +30,24 @@ export const SHEET1_HEADERS = [
  *  Site      → normal BankEntry; Excel Site Name → BankEntry.siteId
  *  Investment / Investor → Investment module + Bank or Cash entry (source=investment)
  *  Upad      → Investment withdraw/payout + Bank or Cash entry
+ *  HTC       → normal BankEntry with site (like Site), flagged isHtc: Balance Sheet Loan / Advance only
  *  anything else (Entry, blank) → normal BankEntry without site assignment
  */
 export const BANK_IMPORT_TYPE_SECONDARY = 'secondary'
+/** Short form users type for Secondary rows; handled identically. */
+export const BANK_IMPORT_TYPE_SECOND = 'second'
 export const BANK_IMPORT_TYPE_TRF = 'trf'
 export const BANK_IMPORT_TYPE_LOAN = 'loan'
 export const BANK_IMPORT_TYPE_SITE = 'site'
 export const BANK_IMPORT_TYPE_INVESTMENT = 'investment'
 export const BANK_IMPORT_TYPE_INVESTOR = 'investor'
 export const BANK_IMPORT_TYPE_UPAD = 'upad'
+export const BANK_IMPORT_TYPE_HTC = 'htc'
+
+export function isSecondaryRowType(rowType: string | null | undefined): boolean {
+  const t = (rowType ?? '').trim().toLowerCase()
+  return t === BANK_IMPORT_TYPE_SECONDARY || t === BANK_IMPORT_TYPE_SECOND
+}
 
 export type Sheet1Header = (typeof SHEET1_HEADERS)[number]
 
@@ -125,6 +134,8 @@ export type ValidatedBankRow = {
   reference?: string
   notes?: string
   capexOpex: 'capex' | 'opex' | 'other'
+  /** Excel Type = HTC */
+  isHtc?: boolean
   raw: Record<string, string>
 }
 

@@ -525,13 +525,6 @@ enum BillKind {
   @@map("bill_kind")
 }
 
-enum CommissionBase {
-  net
-  total
-
-  @@map("commission_base")
-}
-
 enum BillStatus {
   open
   partial
@@ -544,27 +537,24 @@ model Bill {
   id                 String        @id @default(uuid()) @db.Uuid
   direction          BillDirection @default(inward)
   date               DateTime      @db.Date
-  billNumber         String        @map("bill_number") @db.VarChar(128)
   reference          String?       @db.VarChar(128)
   agencyId           String?       @map("agency_id") @db.Uuid
   districtId         String?       @map("district_id") @db.Uuid
   siteName           String?       @map("site_name") @db.VarChar(255)
   itemName           String?       @map("item_name") @db.VarChar(255)
   netAmount          Decimal       @map("net_amount") @db.Decimal(18, 2)
-  gstPercent         Decimal       @default(0) @map("gst_percent") @db.Decimal(8, 4)
-  gstAmount          Decimal       @map("gst_amount") @db.Decimal(18, 2)
   totalAmount        Decimal       @map("total_amount") @db.Decimal(18, 2)
   commissionPercent  Decimal       @default(0) @map("commission_percent") @db.Decimal(8, 4)
   commissionAmount   Decimal       @map("commission_amount") @db.Decimal(18, 2)
-  commissionBase     CommissionBase @default(total) @map("commission_base")
-  tdsPercent         Decimal       @default(0) @map("tds_percent") @db.Decimal(8, 4)
-  tdsAmount          Decimal       @map("tds_amount") @db.Decimal(18, 2)
   billKind           BillKind      @map("bill_kind")
   initialDueAmount   Decimal       @map("initial_due_amount") @db.Decimal(18, 2)
   remainingAmount    Decimal       @map("remaining_amount") @db.Decimal(18, 2)
   status             BillStatus    @default(open)
   refundApply        Boolean       @default(false) @map("refund_apply")
   notes              String?       @db.Text
+  /// Bill created from a bank-import Type = Second/Secondary row (Balance Sheet → Secondary Asset).
+  isSecondary          Boolean     @default(false) @map("is_secondary")
+  secondaryBankEntryId String?     @unique @map("secondary_bank_entry_id") @db.Uuid
   deletedAt          DateTime?     @map("deleted_at") @db.Timestamptz(6)
   createdById        String?       @map("created_by_id") @db.Uuid
   createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -573,17 +563,18 @@ model Bill {
   agency      Agency?          @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   district    District?        @relation(fields: [districtId], references: [id], onDelete: SetNull)
   createdBy   User?            @relation("BillCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  secondaryBankEntry BankEntry? @relation("SecondaryBillBankEntry", fields: [secondaryBankEntryId], references: [id], onDelete: SetNull)
   settlements BillSettlement[]
   bankEntries BankEntry[]
   cashEntries CashEntry[]
 
   @@index([direction], map: "bills_direction_idx")
+  @@index([isSecondary], map: "bills_is_secondary_idx")
   @@index([status], map: "bills_status_idx")
   @@index([date], map: "bills_date_idx")
   @@index([agencyId], map: "bills_agency_id_idx")
   @@index([districtId], map: "bills_district_id_idx")
   @@index([deletedAt], map: "bills_deleted_at_idx")
-  @@index([billNumber], map: "bills_bill_number_idx")
   @@map("bills")
 }
 
@@ -634,6 +625,8 @@ model BankEntry {
   capexOpex           CapexOpex?   @map("capex_opex")
   source              EntrySource  @default(manual)
   refundApply         Boolean      @default(false)
+  /// Excel Type = HTC: Balance Sheet (Loan / Advance) only, never P&L
+  isHtc               Boolean      @default(false) @map("is_htc")
   billId              String?      @map("bill_id") @db.Uuid
   investmentId        String?      @map("investment_id") @db.Uuid
   loanId              String?      @map("loan_id") @db.Uuid
@@ -670,6 +663,7 @@ model BankEntry {
   loanDisbursement      Loan?                  @relation("LoanDisbursementBank")
   loanRepayment         LoanRepayment?         @relation("LoanRepayBankLink")
   partnerEntry          PartnerEntry?          @relation("PartnerBankLink")
+  secondaryBill         Bill?                  @relation("SecondaryBillBankEntry")
 
   @@index([bankId, date, createdAt], map: "bank_entries_bank_date_created_idx")
   @@index([date], map: "bank_entries_date_idx")
@@ -681,6 +675,7 @@ model BankEntry {
   @@index([siteId], map: "bank_entries_site_id_idx")
   @@index([refSiteId], map: "bank_entries_ref_site_id_idx")
   @@index([source], map: "bank_entries_source_idx")
+  @@index([isHtc], map: "bank_entries_is_htc_idx")
   @@index([transferId], map: "bank_entries_transfer_id_idx")
   @@index([refundOfEntryId], map: "bank_entries_refund_of_entry_id_idx")
   @@index([billId], map: "bank_entries_bill_id_idx")

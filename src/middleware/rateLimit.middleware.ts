@@ -70,7 +70,7 @@ export const importRateLimiter = createLimiter(env.IMPORT_RATE_LIMIT_MAX, 'Too m
 /** Call after Redis connects to attach shared store (no-op without Redis). */
 export function attachRedisRateLimitStores(): void {
   const pairs: Array<{ limiter: ReturnType<typeof createLimiter>; prefix: string }> = [
-    { limiter: globalRateLimiter, prefix: 'rl:finerp:' },
+    // { limiter: globalRateLimiter, prefix: 'rl:finerp:' },
     { limiter: authRateLimiter, prefix: 'rl:finerp:auth:' },
     { limiter: loginRateLimiter, prefix: 'rl:finerp:login:' },
     { limiter: passwordResetRateLimiter, prefix: 'rl:finerp:reset:' },

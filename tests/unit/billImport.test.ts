@@ -46,7 +46,6 @@ function classify(
     unresolvedVendors?: Map<string, { alias: string; rowCount: number; sampleRows: number[] }>
     unresolvedSites?: Map<string, { alias: string; rowCount: number; sampleRows: number[] }>
     index?: Map<string, Set<string>>
-    existing?: Set<string>
     excelRow?: number
   } = {},
 ) {
@@ -54,7 +53,6 @@ function classify(
     raw: raw(opts.excelRow ?? 5, cells),
     vendorMaps: opts.vendors ?? vendorMaps(),
     siteMaps: opts.sites ?? siteMaps(),
-    existingBillNumbers: opts.existing ?? new Set(),
     unresolvedVendors: opts.unresolvedVendors ?? new Map(),
     unresolvedSites: opts.unresolvedSites ?? new Map(),
     partyBillNoIndex: opts.index ?? new Map(),
@@ -91,13 +89,13 @@ describe('bill import validate', () => {
     party: 'ABD',
     site: 'Rajkot',
     billNo: '4',
-    total: '1180',
+    total: '1000',
     commissionPercent: '5',
     paid: '',
     received: '',
   }
 
-  it('classifies valid row with commission on total and resolved site', () => {
+  it('classifies valid row with Total as Net, commission on net and resolved site', () => {
     const outcome = classify(baseCells)
     expect(outcome.kind).toBe('ok')
     if (outcome.kind === 'ok') {
@@ -106,9 +104,9 @@ describe('bill import validate', () => {
       expect(outcome.value.siteName).toBe('Rajkot')
       expect(outcome.value.billNumber).toBe('ABD-4')
       expect(outcome.value.netAmount).toBe(1000)
-      expect(outcome.value.math.totalAmount).toBe(1180)
-      expect(outcome.value.math.commissionAmount).toBe(59)
-      expect(outcome.value.math.initialDueAmount).toBe(1121)
+      expect(outcome.value.math.totalAmount).toBe(1000)
+      expect(outcome.value.math.commissionAmount).toBe(50)
+      expect(outcome.value.math.initialDueAmount).toBe(950)
     }
   })
 

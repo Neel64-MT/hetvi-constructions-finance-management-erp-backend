@@ -93,7 +93,6 @@ describe('bill refund opt-in validator', () => {
   const bill = {
     direction: 'inward',
     date: '2026-07-30',
-    billNumber: 'INW-REFUND-1',
     netAmount: 1000,
     billKind: 'service',
   }

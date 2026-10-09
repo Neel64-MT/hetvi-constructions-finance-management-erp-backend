@@ -1,3 +1,5 @@
+import type { BillMath } from '../bill/computeBill.js'
+
 export const BILL_IMPORT_RESOURCE = 'bills'
 export const BILL_IMPORT_MODULE = 'bill-import'
 export const BILL_IMPORT_LOG_MODULE = 'bill-import-log'
@@ -26,8 +28,6 @@ export const BILL_REGISTER_COLUMNS = [
 ] as const
 
 export type BillRegisterColumn = (typeof BILL_REGISTER_COLUMNS)[number]
-
-export const DEFAULT_BILL_GST_PERCENT = 18
 
 export type UnresolvedAgencyAlias = {
   alias: string
@@ -84,14 +84,7 @@ export type ValidatedBillImportRow = BillRegisterMappedRow & {
   agencyId: string
   districtId: string | null
   netAmount: number
-  gstPercent: number
-  math: {
-    gstAmount: number
-    totalAmount: number
-    commissionAmount: number
-    tdsAmount: number
-    initialDueAmount: number
-  }
+  math: BillMath
 }
 
 export type AgencyAliasMap = Record<string, string>
