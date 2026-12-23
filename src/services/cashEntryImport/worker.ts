@@ -663,7 +663,7 @@ export async function processCashEntryImport(job: QueueJob): Promise<void> {
         for (const item of chunk) {
           try {
             const entryType = item.operation === 'income' ? 'credit' : 'debit'
-            if (entryType === 'debit') {
+            if (entryType === 'debit' && env.ENFORCE_BALANCE_CHECK) {
               if (item.amount > round2(runningBalance) + 0.0001) {
                 throw new Error(`Insufficient cash balance (available ${round2(runningBalance)})`)
               }
