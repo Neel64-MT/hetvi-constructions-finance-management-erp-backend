@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import { env } from '../../config/env.js'
 import { SETTINGS_KEYS, DEFAULT_COMPANY_SETTINGS } from '../../constants/settingsKeys.js'
 import { ConflictError } from '../../shared/exceptions/AppError.js'
 import { decimalToNumber, parseDateOnly, round2, signedAmount } from '../../shared/finance/money.js'
@@ -142,6 +143,7 @@ export async function assertBankDebitAllowed(
 ): Promise<void> {
   const bank = await tx.bank.findFirst({ where: { id: bankId, deletedAt: null } })
   if (!bank) throw new ConflictError('Bank not found')
+  if (!env.ENFORCE_BALANCE_CHECK) return
   const balance = await getCurrentBankBalance(tx, bankId)
   const ccLimit = bank.ccLimit != null ? decimalToNumber(bank.ccLimit) : 0
   const available = round2(balance + ccLimit)
@@ -154,6 +156,7 @@ export async function assertCashDebitAllowed(
   tx: Prisma.TransactionClient,
   debitAmount: number,
 ): Promise<void> {
+  if (!env.ENFORCE_BALANCE_CHECK) return
   const balance = await getCurrentCashBalance(tx)
   if (debitAmount > balance + 0.0001) {
     throw new ConflictError('Insufficient cash balance', { balance, debitAmount })

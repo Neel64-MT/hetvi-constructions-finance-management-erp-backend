@@ -1,5 +1,6 @@
 import type { Request } from 'express'
 import type { Prisma } from '@prisma/client'
+import { env } from '../config/env.js'
 import { prisma } from '../database/prisma.client.js'
 import { AuditAction } from '../enums/auditAction.enum.js'
 import {
@@ -339,7 +340,7 @@ export class BankEntryService {
 
     const row = await prisma.$transaction(async (tx) => {
       await lockBankRow(tx, bankId)
-      if (mapped.entryType === 'debit') {
+      if (mapped.entryType === 'debit' && env.ENFORCE_BALANCE_CHECK) {
         let balance = await getCurrentBankBalance(tx, bankId)
         balance = round2(
           balance - signedAmount(current.entryType, current.amount.toNumber()),
