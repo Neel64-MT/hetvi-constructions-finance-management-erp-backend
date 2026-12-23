@@ -1058,7 +1058,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           const balance = await getCurrentBankBalance(tx, bankId)
           const bank = await tx.bank.findFirst({ where: { id: bankId, deletedAt: null } })
           const ccLimit = bank?.ccLimit != null ? bank.ccLimit.toNumber() : 0
-          if (item.amount > round2(balance + ccLimit) + 0.0001) {
+          if (env.ENFORCE_BALANCE_CHECK && item.amount > round2(balance + ccLimit) + 0.0001) {
             throw new Error(`Insufficient bank balance (available ${round2(balance + ccLimit)})`)
           }
 
@@ -1258,7 +1258,7 @@ export async function processBankEntryImport(job: QueueJob): Promise<void> {
           for (const item of chunk) {
             try {
               const entryType = item.operation === 'income' ? 'credit' : 'debit'
-              if (entryType === 'debit') {
+              if (entryType === 'debit' && env.ENFORCE_BALANCE_CHECK) {
                 const bank = await tx.bank.findFirst({ where: { id: bankId, deletedAt: null } })
                 const ccLimit = bank?.ccLimit != null ? bank.ccLimit.toNumber() : 0
                 if (item.amount > round2(runningBalance + ccLimit) + 0.0001) {

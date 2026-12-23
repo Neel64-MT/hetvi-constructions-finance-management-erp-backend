@@ -131,12 +131,10 @@ async function nettedBankPeriodSummary(
     })
     for (const g of refundGroups) {
       if (!g.refundOfEntryId) continue
+      const refundedAmount = g._sum.amount ? decimalToNumber(g._sum.amount) : 0
       refundedByOriginalId.set(
         g.refundOfEntryId,
-        round2(
-          (refundedByOriginalId.get(g.refundOfEntryId) ?? 0) +
-            (g._sum.amount ? decimalToNumber(g._sum.amount) : 0),
-        ),
+        round2((refundedByOriginalId.get(g.refundOfEntryId) ?? 0) + refundedAmount),
       )
     }
   }
@@ -173,12 +171,10 @@ async function nettedCashPeriodSummary(
     })
     for (const g of refundGroups) {
       if (!g.refundOfEntryId) continue
+      const refundedAmount = g._sum.amount ? decimalToNumber(g._sum.amount) : 0
       refundedByOriginalId.set(
         g.refundOfEntryId,
-        round2(
-          (refundedByOriginalId.get(g.refundOfEntryId) ?? 0) +
-            (g._sum.amount ? decimalToNumber(g._sum.amount) : 0),
-        ),
+        round2((refundedByOriginalId.get(g.refundOfEntryId) ?? 0) + refundedAmount),
       )
     }
   }

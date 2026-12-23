@@ -90,6 +90,8 @@ const envSchema = z.object({
   /** @deprecated Use IMPORT_ENTRY_MAX_ROWS */
   IMPORT_BANK_ENTRY_MAX_ROWS: z.coerce.number().int().positive().optional(),
   IMPORT_BATCH_SIZE: z.coerce.number().int().positive().default(50),
+  /** When false, bank/cash debits may exceed the available balance (balances can go negative). */
+  ENFORCE_BALANCE_CHECK: boolFromEnv(true),
   VIRUS_SCAN_ENABLED: boolFromEnv(false),
 
   EMAIL_ENABLED: boolFromEnv(false),
@@ -250,6 +252,7 @@ function parseEnv(): Env {
     IMPORT_ENTRY_MAX_ROWS:
       data.IMPORT_ENTRY_MAX_ROWS ?? data.IMPORT_BANK_ENTRY_MAX_ROWS ?? 500,
     IMPORT_BATCH_SIZE: data.IMPORT_BATCH_SIZE,
+    ENFORCE_BALANCE_CHECK: data.ENFORCE_BALANCE_CHECK,
     VIRUS_SCAN_ENABLED: data.VIRUS_SCAN_ENABLED,
     EMAIL_ENABLED: data.EMAIL_ENABLED,
     SMTP_HOST: data.SMTP_HOST,
